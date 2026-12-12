@@ -1,0 +1,61 @@
+#!/system/bin/sh
+
+# 只使用明确选定的订阅。链接变化后不能复用同名订阅的旧 DNS。
+mihomo_dns_cache() {
+  [ "${renew}" != true ] && [ -n "${mihomo_dns_provider}" ] || return 1
+  local i key url=""
+  for i in "${!name_provide_mihomo_config[@]}"; do
+    [ "${name_provide_mihomo_config[$i]}" = "${mihomo_dns_provider}" ] || continue
+    [ -z "${url}" ] && [ -n "${subscription_url_mihomo[$i]}" ] || return 1
+    url="${subscription_url_mihomo[$i]}"
+  done
+  [ -n "${url}" ] || return 1
+  key=$(printf '%s\n%s' "${mihomo_dns_provider}" "${url}" | busybox sha256sum) || return 1
+  printf '%s/dns-%s.json\n' "${box_run_state}" "${key%% *}"
+}
+
+# 读取保留的原始 YAML。只允许上游解析设置，不能更改本机监听及透明代理参数。
+save_mihomo_dns() {
+  local cache="$2" tmp
+  tmp=$(mktemp "${cache}.XXXXXX") || return 1
+  if [ -n "$1" ] && ! "${yq}" -o=json -I=0 '
+    select(documentIndex == 0) | .dns | select(tag == "!!map" and .enable != false) |
+    with_entries(select(.key | test("^(nameserver|default-nameserver|proxy-server-nameserver|direct-nameserver|fallback|fallback-filter|nameserver-policy|proxy-server-nameserver-policy|direct-nameserver-follow-policy|respect-rules|prefer-h3)$"))) |
+    select(length > 0)
+  ' "$1" > "${tmp}" 2>/dev/null; then
+    rm -f "${tmp}"
+    return 1
+  fi
+  if [ ! -s "${tmp}" ]; then
+    rm -f "${tmp}" "${cache}"
+    log Info "订阅未提供可用 DNS，使用本地配置"
+    return 0
+  fi
+  mv -f "${tmp}" "${cache}" || { rm -f "${tmp}"; return 1; }
+  log Info "已提取 ${mihomo_dns_provider} 的 DNS，应用前将检查配置"
+}
+
+# 启动、检查和 API 重载使用同一份通过内核校验的配置，不把订阅 DNS 写回用户模板。
+check_mihomo_config() {
+  local report="$1" cache tmp parser
+  local runtime="${box_dir}/mihomo/.box-dns.yaml"
+  mihomo_effective_config="${mihomo_config}"
+  if [ "${runtime}" != "${mihomo_config}" ] && cache=$(mihomo_dns_cache) && [ -s "${cache}" ]; then
+    parser=$(command -v yq) || parser="${box_dir}/bin/yq"
+    if tmp=$(mktemp "${runtime}.XXXXXX") &&
+       BOX_DNS="${cache}" "${parser}" -o=yaml '
+         select(.dns.enable == true) |
+         .dns = (.dns * load(strenv(BOX_DNS)))
+       ' "${mihomo_config}" > "${tmp}" 2>/dev/null &&
+       [ -s "${tmp}" ] &&
+       "${bin_path}" -t -d "${box_dir}/mihomo" -f "${tmp}" > "${report}" 2>&1 &&
+       mv -f "${tmp}" "${runtime}"; then
+      mihomo_effective_config="${runtime}"
+      log Info "使用订阅 ${mihomo_dns_provider} 的 DNS"
+      return 0
+    fi
+    rm -f "${tmp}"
+    log Warning "订阅 DNS 合并或校验失败，回退到本地配置"
+  fi
+  "${bin_path}" -t -d "${box_dir}/mihomo" -f "${mihomo_config}" > "${report}" 2>&1
+}

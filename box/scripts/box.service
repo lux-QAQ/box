@@ -2,6 +2,7 @@
 
 scripts_dir="${0%/*}"
 source /data/adb/box/settings.ini
+. "${scripts_dir}/box.dns"
 
 PROPFILE="/data/adb/modules/box_for_root/module.prop"
 
@@ -992,8 +993,8 @@ box_run_bin() {
       if [ "${auto_modify_config}" = "true" ]; then
         prepare_mihomo
       fi
-      if ${bin_path} -t -d "${box_dir}/${bin_name}" -f "${mihomo_config}" > "${box_run}/${bin_name}.log" 2>&1; then
-        nohup busybox setuidgid "${box_user_group}" "${bin_path}" -d "${box_dir}/${bin_name}" -f "${mihomo_config}" > "${bin_log}" 2>&1 &
+      if check_mihomo_config "${box_run}/${bin_name}.log"; then
+        nohup busybox setuidgid "${box_user_group}" "${bin_path}" -d "${box_dir}/${bin_name}" -f "${mihomo_effective_config}" > "${bin_log}" 2>&1 &
         PID=$!
         echo -n $PID > "${box_pid}"
       else

@@ -4,6 +4,7 @@ scripts_dir="${0%/*}"
 
 user_agent="box_for_root"
 source /data/adb/box/settings.ini
+. "${scripts_dir}/box.dns"
 
 # 使用 settings.ini 中提供的 log()
 TOOL_LOG="${box_run}/tool.log"
@@ -54,11 +55,23 @@ upfile() {
     current_ua="${user_agent}"
   fi
 
+  # DNS 来源会影响所有域名查询。该订阅使用 HTTPS 并保留证书验证。
+  local curl_tls wget_tls=--no-check-certificate
+  curl_tls=(--insecure)
+  if [ "$4" = dns ]; then
+    case "${update_url}" in
+      https://*) ;;
+      *) log Error "订阅 DNS 需要 HTTPS 链接"; return 1 ;;
+    esac
+    curl_tls=(--proto "=https")
+    wget_tls=""
+  fi
+
   local file_bak="${file}.bak"
   [ -f "${file}" ] && mv "${file}" "${file_bak}"
 
   # 使用 ghproxy
-  if [ "${use_ghproxy}" = "true" ] && [[ "${update_url}" == @(https://github.com/*|https://raw.githubusercontent.com/*|https://gist.github.com/*|https://gist.githubusercontent.com/*) ]]; then
+  if [ "$4" != dns ] && [ "${use_ghproxy}" = "true" ] && [[ "${update_url}" == @(https://github.com/*|https://raw.githubusercontent.com/*|https://gist.github.com/*|https://gist.githubusercontent.com/*) ]]; then
     update_url="${url_ghproxy}/${update_url}"
   fi
   
@@ -71,7 +84,7 @@ upfile() {
   log Debug "使用 User-Agent: ${current_ua}"
 
   if which curl >/dev/null; then
-    http_code=$(curl -L -s --insecure --http1.1 --compressed --user-agent "${current_ua}" -o "${file}" -w "%{http_code}" "${update_url}")
+    http_code=$(curl -L -s "${curl_tls[@]}" --http1.1 --compressed --user-agent "${current_ua}" -o "${file}" -w "%{http_code}" "${update_url}")
     curl_exit_code=$?
 
     if [ ${curl_exit_code} -ne 0 ]; then
@@ -86,7 +99,7 @@ upfile() {
       return 1
     fi
   else
-    if ! busybox wget --no-check-certificate -q -U "${current_ua}" -O "${file}" "${update_url}"; then
+    if ! busybox wget ${wget_tls} -q -U "${current_ua}" -O "${file}" "${update_url}"; then
       log Error "使用 wget 下载失败"
       [ -f "${file_bak}" ] && mv "${file_bak}" "${file}"
       return 1
@@ -262,11 +275,11 @@ check() {
       fi
       ;;
     mihomo)
-      if ${bin_path} -t -d "${box_dir}/mihomo" -f "${mihomo_config}" > "${box_run}/${bin_name}_report.log" 2>&1; then
-        log Info "${mihomo_config} 检查通过"
+      if check_mihomo_config "${box_run}/${bin_name}_report.log"; then
+        log Info "${mihomo_effective_config} 检查通过"
       else
-        log Debug "${mihomo_config}"
         log Error "$(<"${box_run}/${bin_name}_report.log")" >&2
+        return 1
       fi
       ;;
     xray)
@@ -312,13 +325,16 @@ reload() {
     curl_command="${bin_dir}/curl"
   fi
 
-  check
+  check || return 1
 
   case "${bin_name}" in
     "mihomo")
       endpoint="http://${ip_port}/configs?force=true"
 
-      if ${curl_command} -X PUT -H "Authorization: Bearer ${secret}" "${endpoint}" -d '{"path": "", "payload": ""}' 2>&1; then
+      # 空路径会重新读取内核启动时的配置，无法在运行中切换或关闭订阅 DNS。
+      local payload
+      payload=$(printf '{"path":"%s"}' "${mihomo_effective_config}")
+      if "${curl_command}" -fsS -X PUT -H "Authorization: Bearer ${secret}" "${endpoint}" -d "${payload}" 2>&1; then
         log Info "${bin_name} 配置重载成功"
         return 0
       else
@@ -625,6 +641,13 @@ upsubs() {
       local success_count=0
       local update_failed=false
       local rules_extracted=false
+      local dns_source dns_cache
+      if [ "${renew}" != true ] && [ -n "${mihomo_dns_provider}" ]; then
+        if ! dns_cache=$(mihomo_dns_cache); then
+          log Error "请检查 mihomo_dns_provider 是否对应唯一的订阅文件和链接"
+          return 1
+        fi
+      fi
 
       for i in $(seq 0 $((url_count - 1))); do
         local url="${subscription_url_mihomo[$i]}"
@@ -649,70 +672,62 @@ upsubs() {
           fi
         fi
         
-        if LOG_MASK_URL=mask upfile "${provider_file}" "${url}" "ClashMeta"; then
-          log Debug "文件大小: $(wc -c < "${provider_file}" 2>/dev/null || echo "未知") 字节"
-          log Debug "文件路径: ${provider_file}"
-          
-          local decoded_content
-          decoded_content=$(base64 -d "${provider_file}" 2>/dev/null)
+        # 临时下载，格式错误时保留上次可用节点及 DNS。
+        local download nodes decoded_content
+        download=$(mktemp "${mihomo_provide_path}/.subscription.XXXXXX") || return 1
+        dns_source=""
+        if [ -n "${mihomo_dns_provider}" ] && [ "${file_name}" = "${mihomo_dns_provider}" ]; then
+          dns_source=dns
+        fi
+        if ! LOG_MASK_URL=mask upfile "${download}" "${url}" "ClashMeta" "${dns_source}"; then
+          log Error "订阅 #${i} (${file_name}) 下载失败"
+          rm -f "${download}"
+          update_failed=true
+          continue
+        fi
 
-          if [ $? -eq 0 ] && echo "${decoded_content}" | grep -qE "vless://|vmess://|ss://|hysteria://|hysteria2://|anytls://|trojan://"; then
-            log Info "检测到 Base64 编码订阅, 正在解码..."
-            echo "${decoded_content}" > "${provider_file}"
-            local proxy_count=$(echo "${decoded_content}" | grep -cE "vless://|vmess://|ss://|hysteria://|hysteria2://|anytls://|trojan://")
-            log Debug "提取到 ${proxy_count} 个代理节点"
-            log Info "订阅 #${i} (Base64解码/原始链接) 已保存"
-            success_count=$((success_count + 1))
-          elif ${yq} 'has("proxies")' "${provider_file}" 2>/dev/null; then
-            if [ "${custom_rules_subs}" = "true" ] && [ "$rules_extracted" = "false" ]; then
-              if ${yq} 'has("rules")' "${provider_file}" &>/dev/null; then
-                log Info "在 ${file_name} 中找到规则, 正在提取..."
-                ${yq} '.rules' "${provider_file}" > "${mihomo_provide_rules}"
-                ${yq} -i '{"rules": .}' "${mihomo_provide_rules}"
-                log Info "规则已提取到 ${mihomo_provide_rules}"
-                rules_extracted=true
-              fi
-            fi
+        local links='(vless|vmess|ss|hysteria|hysteria2|anytls|trojan)://'
+        nodes="${download}"
+        if decoded_content=$(base64 -d "${download}" 2>/dev/null) &&
+           printf '%s\n' "${decoded_content}" | grep -qE "${links}"; then
+          printf '%s\n' "${decoded_content}" > "${download}" || { rm -f "${download}"; return 1; }
+        elif "${yq}" -e 'select(documentIndex == 0) | .proxies | (tag == "!!seq" and length > 0)' "${download}" >/dev/null 2>&1; then
+          nodes="${download}.yaml"
+          if ! "${yq}" -e 'select(documentIndex == 0) | {"proxies": .proxies}' "${download}" > "${nodes}" 2>/dev/null; then
+            log Error "订阅 #${i} (${file_name}) 提取 proxies 失败"
+            rm -f "${download}" "${nodes}"
+            update_failed=true
+            continue
+          fi
+          if [ "${custom_rules_subs}" = true ] && [ "${rules_extracted}" = false ] &&
+             "${yq}" -e 'has("rules")' "${download}" >/dev/null 2>&1; then
+            log Info "在 ${file_name} 中找到规则, 正在提取..."
+            "${yq}" '{"rules": .rules}' "${download}" > "${mihomo_provide_rules}" && rules_extracted=true
+          fi
+        elif ! grep -qE "^[[:space:]]*${links}" "${download}"; then
+          log Error "订阅 #${i} (${file_name}) 格式无法识别或内容为空"
+          rm -f "${download}"
+          update_failed=true
+          continue
+        fi
 
-            log Debug "标准订阅格式, 正在提取 proxies 并覆盖原文件..."
-            local temp_proxies_file
-            temp_proxies_file=$(mktemp)
-            
-            # 提取 proxies 数组并验证
-            log Debug "尝试提取 proxies 字段..."     
-            if ${yq} '.proxies' "${provider_file}" > "${temp_proxies_file}" 2>/dev/null; then
-              if [ -s "${temp_proxies_file}" ]; then
-                local proxy_count=$(${yq} 'length' "${temp_proxies_file}" 2>/dev/null || echo "0")
-                log Debug "提取到 ${proxy_count} 个代理节点"
-                ${yq} -i '{"proxies": .}' "${temp_proxies_file}"
-                mv "${temp_proxies_file}" "${provider_file}"
-                log Info "订阅 #${i} (标准格式) 已处理并保存"
-                success_count=$((success_count + 1))
-              else
-                log Error "订阅 #${i} (${file_name}) proxies 字段为空"
-                rm -f "${temp_proxies_file}" "${provider_file}"
-                update_failed=true
-              fi
-            else
-              log Error "订阅 #${i} (${file_name}) yq 提取 proxies 失败"
-              rm -f "${temp_proxies_file}" "${provider_file}"
-              update_failed=true
-            fi
-
-          elif ${yq} '.. | select(tag == "!!str")' "${provider_file}" 2>/dev/null | grep -qE "vless://|vmess://|ss://|hysteria://|hysteria2://|anytls://|trojan://"; then
-            local proxy_count=$(${yq} '.. | select(tag == "!!str")' "${provider_file}" 2>/dev/null | grep -cE "vless://|vmess://|ss://|hysteria://|hysteria2://|anytls://|trojan://")
-            log Debug "提取到 ${proxy_count} 个代理节点"
-            log Info "订阅 #${i} (原始链接) 已保存"
-            success_count=$((success_count + 1))
-          else
-            log Error "订阅 #${i} (${file_name}) 格式无法识别或内容为空, 已删除"
-            rm -f "${provider_file}"
+        if ! mv -f "${nodes}" "${provider_file}"; then
+          rm -f "${download}" "${nodes}"
+          update_failed=true
+          continue
+        fi
+        if [ "${dns_source}" = dns ]; then
+          # 链接列表没有 DNS，成功更新后清空同一来源的旧缓存。
+          local yaml_source=""
+          [ "${nodes}" != "${download}" ] && yaml_source="${download}"
+          if ! save_mihomo_dns "${yaml_source}" "${dns_cache}"; then
+            log Warning "无法更新 ${file_name} 的订阅 DNS"
             update_failed=true
           fi
-        else
-          log Error "订阅 #${i} (${file_name}) 下载失败"
-          update_failed=true
         fi
+        rm -f "${download}"
+        log Info "订阅 #${i} (${file_name}) 已保存"
+        success_count=$((success_count + 1))
       done
 
       log Info "成功更新 ${success_count} / ${url_count} 个订阅"
