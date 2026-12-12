@@ -134,4 +134,67 @@ tool subs
 tool reload
 check_path "$runtime"
 yq -e '.dns.nameserver[0] == "192.0.2.3" and .proxy-providers.a.type == "http"' "$runtime"
+yq -e '.proxy-providers.a.health-check.timeout == 8000 and .proxy-providers.b.health-check.timeout == 1000' "$runtime"
+
+# The subscription uses its own DNS listener to resolve exact server aliases.
+# A repeated entry should only yield one policy. Ignore unrelated/wildcard hosts.
+cp "$root/settings.orig" "$root/settings.ini"
+echo b > "$root/selected"
+cp "$cfg.orig" "$cfg"
+yq -i '
+  .hosts = {"local.test": "192.0.2.7"} |
+  .dns.fake-ip-filter = ["+.local.test", "node.test"] |
+  .dns.proxy-server-nameserver = ["192.0.2.8"] |
+  .dns.proxy-server-nameserver-policy = {"other.test": ["192.0.2.9"]}
+' "$cfg"
+cp "$cfg" "$cfg.alias"
+cat > "$root/b" <<'YAML'
+proxies:
+  - {name: B1, type: http, server: node.test, port: 443}
+  - {name: B2, type: http, server: node.test, port: 8443}
+  - {name: B3, type: http, server: second.test, port: 443}
+dns:
+  enable: true
+  listen: 0.0.0.0:7874
+  proxy-server-nameserver: [udp://127.0.0.1:7874]
+  nameserver: [192.0.2.10, 192.0.2.11]
+  fake-ip-filter: ["+.test"]
+  use-hosts: true
+hosts:
+  node.test: a.edge.test
+  second.test: b.edge.test
+  local.test: unrelated.test
+  "+.test": wildcard.test
+  unrelated.test: ignored.test
+YAML
+tool subs
+tool reload
+check_path "$runtime"
+cmp "$cfg" "$cfg.alias"
+yq -e '
+  (.hosts | length) == 3 and .hosts."node.test" == "a.edge.test" and
+  .hosts."local.test" == "192.0.2.7" and .hosts."second.test" == "b.edge.test" and
+  .dns.use-hosts == true and .dns.listen == "127.0.0.1:1053" and
+  .dns.proxy-server-nameserver[0] == "192.0.2.8" and
+  .dns.proxy-server-nameserver-policy."other.test"[0] == "192.0.2.9" and
+  .dns.proxy-server-nameserver-policy."node.test"[0] == "udp://127.0.0.1:1053" and
+  .dns.nameserver[0] == "192.0.2.1" and
+  .dns.nameserver-policy."+.local.test"[0] == "192.0.2.2" and
+  .dns.nameserver-policy."a.edge.test"[1] == "192.0.2.11" and
+  .dns.nameserver-policy."b.edge.test"[0] == "192.0.2.10" and
+  (.dns.fake-ip-filter | sort | join(",")) == "+.local.test,a.edge.test,b.edge.test,node.test,second.test"
+' "$runtime"
+# No subscription refresh is needed when the local listener changes.
+yq -i '.dns.listen = "0.0.0.0:15353" | del(.dns.proxy-server-nameserver) | del(.dns.proxy-server-nameserver-policy)' "$cfg"
+tool reload
+check_path "$runtime"
+yq -e '.dns.proxy-server-nameserver-policy."second.test"[0] == "udp://127.0.0.1:15353" and
+       .dns.proxy-server-nameserver[0] == "192.0.2.1"' "$runtime"
+# Do not force hosts or a port when the template cannot serve loopback queries.
+yq -i '.dns.use-hosts = false' "$cfg"
+tool reload
+check_path "$cfg"
+yq -i 'del(.dns.use-hosts) | del(.dns.listen)' "$cfg"
+tool reload
+check_path "$cfg"
 echo "Mihomo subscription DNS tests passed"

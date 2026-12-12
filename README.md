@@ -54,13 +54,21 @@ name_provide_mihomo_config=("a.yaml" "b.yaml")
 mihomo_dns_provider="b.yaml"
 ```
 
-在本地 Mihomo 配置中启用 `dns.enable`，安装 yq v4 后执行 `su -c '/data/adb/box/scripts/box.tool subs'`。示例会更新两组节点，只有第二个订阅提供 DNS。指定的文件名必须唯一。订阅 DNS 对该 Mihomo 实例全局生效，切换节点不会自动切换 DNS。
+在本地 Mihomo 配置中启用 `dns.enable`，安装 yq v4 后执行 `su -c '/data/adb/box/scripts/box.tool subs'`。示例会更新两组节点，只有第二个订阅提供 DNS。指定的文件名必须唯一，包含扩展名（如有）。只有在 Box 更新订阅时才提取 DNS，切换节点不会重新提取。
 
-- 选中的订阅需提供带 `proxies` 和 `dns` 的 Clash/Mihomo 配置。可导入常规、引导、直连、节点和备用 DNS，按域名合并解析策略，同名策略以订阅为准。未提供的字段沿用本地值。
+- 选中的订阅需提供带 `proxies` 和 `dns` 的 Clash/Mihomo 配置。普通订阅的 DNS 对该 Mihomo 实例全局生效。可导入常规、引导、直连、节点和备用 DNS，按域名合并解析策略，同名策略以订阅为准。未提供的字段沿用本地值。
 - 保留本机监听地址、端口、IPv6、Fake-IP、路由规则和代理组。DNS 仅合并到运行配置 `mihomo/.box-dns.yaml`，不会覆盖本地 DNS 模板。原有的 `auto_modify_config` 仍独立控制节点列表和启动参数。
 - 订阅没有可用 DNS、仅有节点链接、明确关闭 DNS，或合并配置未通过内核检查时，使用本地配置。网络下载失败时保留上一次成功的结果。更换订阅 URL 后请重新更新。
 - 默认 `mihomo_dns_provider=""`。清空后执行 `su -c '/data/adb/box/scripts/box.tool reload'` 或重启服务，即可恢复本地 DNS。`renew="true"` 仍直接采用首个订阅完整配置。
 - DNS 缓存由 `box.tool subs` 或定时任务刷新。Mihomo 自身的节点更新不会刷新它。检查 `run/tool.log` 可以确认当前来源或回退情况。
+
+### 使用节点别名的订阅（如 MESL）
+
+如果节点 DNS 指向订阅自身的本地 UDP 监听端口，且订阅提供了节点域名对应的 `hosts` 别名，Box 会按域名生成专用策略。节点入口通过本机实际的 `dns.listen` 端口回查，别名使用订阅上游。其他域名继续使用模板的默认 DNS。不同订阅共用同一域名时也会匹配该策略。
+
+- 例如订阅文件路径为 `./proxy_provider/mesl`，在 `settings.ini` 中设置 `mihomo_dns_provider="mesl"`。升级后执行一次 `su -c '/data/adb/box/scripts/box.tool subs'` 刷新旧缓存。需要完整 YAML，纯节点链接无法提供别名和 DNS。
+- 请确保本机 DNS 支持 IPv4 回环访问（如 `0.0.0.0:1053`），且未关闭 `dns.use-hosts`。Box 只导入节点使用的精确映射，本地同名 hosts 优先。使用默认 Fake-IP 黑名单模式时，仅补充节点入口和别名，不复制订阅的整份过滤表。
+- 在 `mihomo/.box-dns.yaml` 中检查 `hosts`、`dns.proxy-server-nameserver-policy` 和 `dns.nameserver-policy`。自动生成的专用 DNS 订阅健康检查超时为 8 秒，其他订阅仍为 1 秒。手动管理的 provider 请自行设置超时。
 
 ## 文档与社区
 

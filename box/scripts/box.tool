@@ -521,6 +521,9 @@ update_mihomo_providers() {
     local provider_file="${mihomo_provide_path}/${file_name}"
     local provider_name="${file_name%.yaml}"
     local provider_url="${subscription_url_mihomo[$i]}"
+    # 专用 DNS 的首次解析和 TLS 握手可能超过一秒，其他订阅沿用原超时。
+    local check_timeout=1000
+    [ -n "${mihomo_dns_provider}" ] && [ "${file_name}" = "${mihomo_dns_provider}" ] && check_timeout=8000
     local escaped_url
 
     if [ -z "${provider_url}" ]; then
@@ -549,7 +552,7 @@ update_mihomo_providers() {
       enable: true
       url: https://cp.cloudflare.com
       interval: 300
-      timeout: 1000
+      timeout: ${check_timeout}
       tolerance: 100
 EOF
   done
@@ -691,24 +694,26 @@ upsubs() {
         if decoded_content=$(base64 -d "${download}" 2>/dev/null) &&
            printf '%s\n' "${decoded_content}" | grep -qE "${links}"; then
           printf '%s\n' "${decoded_content}" > "${download}" || { rm -f "${download}"; return 1; }
-        elif "${yq}" -e 'select(documentIndex == 0) | .proxies | (tag == "!!seq" and length > 0)' "${download}" >/dev/null 2>&1; then
+        # 在同一次解析里验证并提取节点，避免重复读取整份订阅。
+        elif "${yq}" -e '
+          select(documentIndex == 0) |
+          select((.proxies | tag) == "!!seq" and (.proxies | length) > 0) |
+          {"proxies": .proxies}
+        ' "${download}" > "${download}.yaml" 2>/dev/null; then
           nodes="${download}.yaml"
-          if ! "${yq}" -e 'select(documentIndex == 0) | {"proxies": .proxies}' "${download}" > "${nodes}" 2>/dev/null; then
-            log Error "订阅 #${i} (${file_name}) 提取 proxies 失败"
-            rm -f "${download}" "${nodes}"
-            update_failed=true
-            continue
-          fi
           if [ "${custom_rules_subs}" = true ] && [ "${rules_extracted}" = false ] &&
              "${yq}" -e 'has("rules")' "${download}" >/dev/null 2>&1; then
             log Info "在 ${file_name} 中找到规则, 正在提取..."
             "${yq}" '{"rules": .rules}' "${download}" > "${mihomo_provide_rules}" && rules_extracted=true
           fi
-        elif ! grep -qE "^[[:space:]]*${links}" "${download}"; then
-          log Error "订阅 #${i} (${file_name}) 格式无法识别或内容为空"
-          rm -f "${download}"
-          update_failed=true
-          continue
+        else
+          rm -f "${download}.yaml"
+          if ! grep -qE "^[[:space:]]*${links}" "${download}"; then
+            log Error "订阅 #${i} (${file_name}) 格式无法识别或内容为空"
+            rm -f "${download}"
+            update_failed=true
+            continue
+          fi
         fi
 
         if ! mv -f "${nodes}" "${provider_file}"; then

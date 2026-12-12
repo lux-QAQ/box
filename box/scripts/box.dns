@@ -14,14 +14,36 @@ mihomo_dns_cache() {
   printf '%s/dns-%s.json\n' "${box_run_state}" "${key%% *}"
 }
 
-# 读取保留的原始 YAML。只允许上游解析设置，不能更改本机监听及透明代理参数。
+# 订阅更新时提取一次。自指 DNS 的别名订阅只缓存实际节点的精确映射和上游，
+# 不导入通配 hosts、本机监听参数、其他域名规则或节点凭据。
 save_mihomo_dns() {
   local cache="$2" tmp
   tmp=$(mktemp "${cache}.XXXXXX") || return 1
   if [ -n "$1" ] && ! "${yq}" -o=json -I=0 '
-    select(documentIndex == 0) | .dns | select(tag == "!!map" and .enable != false) |
-    with_entries(select(.key | test("^(nameserver|default-nameserver|proxy-server-nameserver|direct-nameserver|fallback|fallback-filter|nameserver-policy|proxy-server-nameserver-policy|direct-nameserver-follow-policy|respect-rules|prefer-h3)$"))) |
-    select(length > 0)
+    select(documentIndex == 0) |
+    select((.dns | tag) == "!!map" and .dns.enable != false) |
+    .dns as $d |
+    (($d.listen // "") | sub("^.*:"; "")) as $port |
+    (($port | test("^[0-9]+$")) and ($d.proxy-server-nameserver | length) == 1 and
+     $d.proxy-server-nameserver[0] == ("udp://127.0.0.1:" + $port) and
+     $d.use-hosts != false and (.hosts | tag) == "!!map" and
+     ($d.nameserver | length) > 0) as $self |
+    with(select($self);
+      ([.proxies[].server | select(tag == "!!str")] | unique |
+        .[] as $key ireduce ({}; .[$key] = true)) as $servers |
+      "^[a-zA-Z0-9_-]+([.][a-zA-Z0-9_-]+)+$" as $domain |
+      (.hosts | with_entries(select($servers[.key] == true and
+        (.key | test($domain)) and
+        (.value | tag) == "!!str" and
+        (.value | test($domain))))) as $aliases |
+      . = {"aliases": $aliases, "upstream": $d.nameserver}
+    ) |
+    with(select($self == false);
+      . = ($d | with_entries(select(.key | test(
+        "^(nameserver|default-nameserver|proxy-server-nameserver|direct-nameserver|fallback|fallback-filter|nameserver-policy|proxy-server-nameserver-policy|direct-nameserver-follow-policy|respect-rules|prefer-h3)$"
+      ))))
+    ) |
+    select(length > 0) | select($self == false or (.aliases | length) > 0)
   ' "$1" > "${tmp}" 2>/dev/null; then
     rm -f "${tmp}"
     return 1
@@ -42,10 +64,30 @@ check_mihomo_config() {
   mihomo_effective_config="${mihomo_config}"
   if [ "${runtime}" != "${mihomo_config}" ] && cache=$(mihomo_dns_cache) && [ -s "${cache}" ]; then
     parser=$(command -v yq) || parser="${box_dir}/bin/yq"
+    # 运行时按模板当前监听端口回查，别名走订阅上游，其他订阅仍走本地解析。
     if tmp=$(mktemp "${runtime}.XXXXXX") &&
        BOX_DNS="${cache}" "${parser}" -o=yaml '
          select(.dns.enable == true) |
-         .dns = (.dns * load(strenv(BOX_DNS)))
+         load(strenv(BOX_DNS)) as $cache |
+         select($cache.aliases == null or (
+           ($cache.aliases | length) > 0 and .dns.use-hosts != false and
+           ((.dns.listen // "") | test("^(0[.]0[.]0[.]0|127[.]0[.]0[.]1|localhost)?:[1-9][0-9]{0,4}$"))
+         )) |
+         with(select($cache.aliases == null); .dns *= $cache) |
+         with(select($cache.aliases != null);
+           $cache.aliases as $aliases |
+           (.dns.listen | split(":") | .[-1]) as $port |
+           .hosts = ($aliases * (.hosts // {})) |
+           .dns.use-hosts = true |
+           with(select(((.dns.proxy-server-nameserver // []) | length) == 0);
+             .dns.proxy-server-nameserver = .dns.nameserver
+           ) |
+           .dns.proxy-server-nameserver-policy *= ($aliases | with_entries(.value = [("udp://127.0.0.1:" + $port)])) |
+           .dns.nameserver-policy *= ($aliases | with_entries(.key = .value | .value = $cache.upstream)) |
+           with(select(.dns.enhanced-mode == "fake-ip" and (.dns.fake-ip-filter-mode // "blacklist") == "blacklist");
+             .dns.fake-ip-filter = (((.dns.fake-ip-filter // []) + ($aliases | keys) + [$aliases[]]) | unique)
+           )
+         )
        ' "${mihomo_config}" > "${tmp}" 2>/dev/null &&
        [ -s "${tmp}" ] &&
        "${bin_path}" -t -d "${box_dir}/mihomo" -f "${tmp}" > "${report}" 2>&1 &&
@@ -55,7 +97,7 @@ check_mihomo_config() {
       return 0
     fi
     rm -f "${tmp}"
-    log Warning "订阅 DNS 合并或校验失败，回退到本地配置"
+    log Warning "订阅 DNS 缓存、合并或校验失败，回退到本地配置，请执行 box.tool subs 刷新"
   fi
   "${bin_path}" -t -d "${box_dir}/mihomo" -f "${mihomo_config}" > "${report}" 2>&1
 }
