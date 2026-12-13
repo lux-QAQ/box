@@ -1096,7 +1096,7 @@ box_bin_status() {
   stack=$(if [ "${bin_name}" != "mihomo" ]; then find "/data/adb/box/sing-box" -type f -name "*.json" -exec busybox awk -F'"' '/"stack"/{print $4}' {} +; else busybox awk '!/^ *#/ && /stack: / { print $2;found=1; exit}' "${mihomo_config}"; fi)
   TOAST=1 log Info "${bin_name} 服务正在运行"
 
-  log Info "代理模式: ${proxy_mode} + 网络模式: ${network_mode} + $(if [[ "${network_mode}" == @(mixed|tun) ]]; then echo "协议栈: ${stack}"; fi)"
+  log Info "代理模式: ${proxy_mode} + 网络模式: ${network_mode} + $(if [[ "${network_mode}" == @(mixed|tun) ]]; then echo "模板协议栈: ${stack}"; fi)"
 
   # 获取内存使用情况
   rss=$(grep VmRSS /proc/$PID/status | busybox awk '{ print $2 }')

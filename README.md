@@ -70,6 +70,18 @@ mihomo_dns_provider="b.yaml"
 - 请确保本机 DNS 支持 IPv4 回环访问（如 `0.0.0.0:1053`），且未关闭 `dns.use-hosts`。Box 只导入节点使用的精确映射，本地同名 hosts 优先。使用默认 Fake-IP 黑名单模式时，仅补充节点入口和别名，不复制订阅的整份过滤表。
 - 在 `mihomo/.box-dns.yaml` 中检查 `hosts`、`dns.proxy-server-nameserver-policy` 和 `dns.nameserver-policy`。自动生成的专用 DNS 订阅健康检查超时为 8 秒，其他订阅仍为 1 秒。手动管理的 provider 请自行设置超时。
 
+## Mihomo TUN / TProxy 性能模式（可选）
+
+适用于模块版的 `bin_name="mihomo"`、`renew="false"`、`network_mode="tun"` 或 `"tproxy"`。独立版 BoxProxy App 使用自己的数据目录和覆写设置，不读取此处的 settings.ini。需要 Mike Farah yq v4。将 `/data/adb/box/settings.ini` 中的 `performance_mode` 改为 `"true"`，升级后用 `su -c '/data/adb/box/scripts/box.tool subs'` 刷新专用 DNS 缓存，再重启 Box。未配置订阅更新时只需重启。改回 `"false"` 并重启即可关闭。其他网络模式保留原有防火墙行为。
+
+- 使用运行配置，不把性能选项写回模板。有专用 DNS 时查看 `mihomo/.box-dns.yaml`，否则查看 `mihomo/.box-performance.yaml`。以本次启动或重载日志为准。校验失败时先尝试保留原有订阅 DNS，再回退到模板。
+- 纯 TProxy 不切换 TUN 协议栈。仅在纯 TUN 模式下对启用的 gVisor 尝试 `mixed`（TCP 使用系统栈，UDP 使用 gVisor）。启用大陆 IP 绕过或设置 `mihomo_mixed_stack="false"` 时保留原栈，其他优化仍然生效。将 `find-process-mode: always` 改为按规则需要查询的 `strict`，面板可能不再显示所有进程名。
+- 如果所有代理组都手选，关闭使用 Box 默认地址和 300 秒间隔的整组健康检查，避免启动和定时测速占用带宽。仍可手动测速。有自动策略组时保留检查。
+- 对有节点别名且在顶层明确设置 `ipv6: false` 的专用 DNS 订阅，仅在对应 provider 未指定 `override.ip-version` 时使用 IPv4。其他订阅及系统 IPv6 不变。使用仅 IPv6 的网络或发现兼容性问题时可关闭性能模式。
+- 对旧模板中完全匹配的国内直连 OR 规则，先匹配域名，再按需匹配 IP。保留原来的规则位置、目标和 IP 回退。直连建立连接时仍可能需要 DNS 解析。
+- 对使用节点别名的专用 DNS 订阅，如果 HTTP provider 未设置请求头且没有全局 `global-ua`，内核自动刷新时也使用与 `box.tool subs` 相同的 `ClashMeta` 请求标识，减少返回不同节点格式的风险。入口别名或上游变化时仍需重新运行 `box.tool subs` 并重载。
+- 对比测试请固定网络、节点和测速服务器。区分刚启动时的测速和后台探测结束后的稳定传输，分别重复至少三次。不同手机的系统 TCP 栈表现可能不同。
+
 ## 文档与社区
 
 - Wiki: <https://github.com/boxproxy/box/wiki>

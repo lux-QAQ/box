@@ -36,7 +36,7 @@ allow-lan: true
 unified-delay: false
 tcp-concurrent: true
 log-level: error
-find-process-mode: always
+find-process-mode: strict
 # global-client-fingerprint: random
 external-controller: 0.0.0.0:9090
 external-ui: ./dashboard
@@ -159,5 +159,5 @@ rule-providers:
 rules:
   - DST-PORT,53,DNS_Hijack
   - RULE-SET,proxy_domain,国外代理
-  - OR,((RULE-SET,cn_ip),(RULE-SET,cn_domain),(RULE-SET,private_ip),(RULE-SET,private_domain)),国内直连
+  - OR,((RULE-SET,cn_domain),(RULE-SET,private_domain),(RULE-SET,cn_ip),(RULE-SET,private_ip)),国内直连
   - MATCH,漏网之鱼

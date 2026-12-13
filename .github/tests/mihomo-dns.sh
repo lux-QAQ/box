@@ -197,4 +197,166 @@ check_path "$cfg"
 yq -i 'del(.dns.use-hosts) | del(.dns.listen)' "$cfg"
 tool reload
 check_path "$cfg"
+
+# Only performance mode follows an alias subscription that explicitly disables IPv6.
+cp "$cfg.alias" "$cfg"
+yq -i '
+  .ipv6 = true |
+  .find-process-mode = "always" |
+  .tun = {"enable":true, "stack":"gvisor", "device":"meta", "auto-route":true} |
+  .proxy-groups = [{"name":"manual","type":"select","use":["b"]}] |
+  .proxy-providers = {
+    "a":{"type":"file","path":"./proxy_provider/a.yaml"},
+    "b":{"type":"file","path":"./proxy_provider/b.yaml","health-check":{"enable":true,"interval":300,"url":"https://cp.cloudflare.com"}}
+  }
+' "$cfg"
+yq -i '.ipv6 = false' "$root/b"
+cp "$cfg" "$cfg.perf"
+tool subs
+tool reload
+check_path "$runtime"
+yq -e '
+  .ipv6 == true and .proxy-providers.a.override == null and
+  .proxy-providers.b.override == null and
+  .proxy-providers.b.health-check.interval == 300 and
+  .find-process-mode == "always" and .tun.stack == "gvisor"
+' "$runtime"
+
+echo 'performance_mode=true' >> "$root/settings.ini"
+tool reload
+check_path "$runtime"
+cmp "$cfg" "$cfg.perf"
+yq -e '
+  .tun.stack == "mixed" and .tun.auto-route == true and
+  .find-process-mode == "strict" and .proxy-providers.b.health-check.enable == false and
+  .proxy-providers.a.override == null and .proxy-providers.b.override.ip-version == "ipv4" and .hosts."node.test" == "a.edge.test"
+' "$runtime"
+
+# Match the download format used by box.tool without replacing a custom UA.
+yq -i '.proxy-providers.b.type = "http" | .proxy-providers.b.url = "https://example.test/b"' "$cfg"
+tool reload
+check_path "$runtime"
+yq -e '.proxy-providers.b.header.User-Agent[0] == "ClashMeta" and .proxy-providers.a.header == null' "$runtime"
+yq -i '.global-ua = "custom"' "$cfg"
+tool reload
+yq -e '.proxy-providers.b.header == null' "$runtime"
+yq -i 'del(.global-ua) | .proxy-providers.b.header = {"user-agent": ["custom"]}' "$cfg"
+tool reload
+yq -e '.proxy-providers.b.header.user-agent[0] == "custom" and (.proxy-providers.b.header | length) == 1' "$runtime"
+cp "$cfg.perf" "$cfg"
+
+# Existing installations can compare stacks without changing the other optimizations.
+# Only the exact legacy rule is eligible for domain-first matching.
+echo 'mihomo_mixed_stack=false' >> "$root/settings.ini"
+yq -i '
+  .rule-providers = {
+    "cn_domain":{"type":"inline","behavior":"domain","payload":["+.cn"]},
+    "private_domain":{"type":"inline","behavior":"domain","payload":["+.test"]},
+    "cn_ip":{"type":"inline","behavior":"ipcidr","payload":["192.0.2.0/24"]},
+    "private_ip":{"type":"inline","behavior":"ipcidr","payload":["10.0.0.0/8"]}
+  } |
+  .proxy-groups += [{"name":"国内直连","type":"select","proxies":["DIRECT"]}] |
+  .rules = ["DOMAIN,example.test,manual",
+    "OR,((RULE-SET,cn_ip),(RULE-SET,cn_domain),(RULE-SET,private_ip),(RULE-SET,private_domain)),国内直连",
+    "OR,((RULE-SET,cn_ip),(RULE-SET,cn_domain),(RULE-SET,private_ip),(RULE-SET,private_domain)),manual",
+    "MATCH,DIRECT"]
+' "$cfg"
+cp "$cfg" "$cfg.legacy"
+tool reload
+check_path "$runtime"
+cmp "$cfg" "$cfg.legacy"
+yq -e '
+  .tun.stack == "gvisor" and .find-process-mode == "strict" and
+  .proxy-providers.b.override.ip-version == "ipv4" and
+  .rules[0] == "DOMAIN,example.test,manual" and
+  .rules[1] == "OR,((RULE-SET,cn_domain),(RULE-SET,private_domain),(RULE-SET,cn_ip),(RULE-SET,private_ip)),国内直连" and
+  .rules[2] == "OR,((RULE-SET,cn_ip),(RULE-SET,cn_domain),(RULE-SET,private_ip),(RULE-SET,private_domain)),manual" and
+  .rules[3] == "MATCH,DIRECT" and (.rules | length) == 4
+' "$runtime"
+echo 'performance_mode=false' >> "$root/settings.ini"
+tool reload
+check_path "$runtime"
+diff <(yq '.rules' "$cfg") <(yq '.rules' "$runtime")
+echo 'performance_mode=true
+mihomo_mixed_stack=true' >> "$root/settings.ini"
+cp "$cfg.perf" "$cfg"
+
+# Simulate a core rejecting mixed, then require a real validation of the DNS-only fallback.
+cat > "$root/bin/validate" <<'VALIDATE'
+#!/usr/bin/env bash
+if yq -e '.tun.stack == "mixed"' "${!#}" >/dev/null; then
+  touch "$root/mixed-rejected"
+  exit 1
+fi
+exec "$root/bin/mihomo" "$@"
+VALIDATE
+chmod +x "$root/bin/validate"
+echo 'bin_path="$root/bin/validate"' >> "$root/settings.ini"
+tool reload
+test -f "$root/mixed-rejected"
+check_path "$runtime"
+yq -e '.tun.stack == "gvisor" and .hosts."node.test" == "a.edge.test"' "$runtime"
+echo 'bin_path="$root/bin/mihomo"' >> "$root/settings.ini"
+
+# Refreshing with IPv6 support removes the override.
+yq -i '.ipv6 = true' "$root/b"
+tool subs
+tool reload
+check_path "$runtime"
+yq -e '.tun.stack == "mixed" and .proxy-providers.b.override == null' "$runtime"
+yq -i '.ipv6 = false' "$root/b"
+tool subs
+
+# Automatic groups must keep their probes.
+yq -i '.proxy-groups[0].type = "url-test" | .proxy-groups[0].url = "https://example.test/"' "$cfg"
+tool reload
+check_path "$runtime"
+yq -e '.proxy-providers.b.health-check.enable == true' "$runtime"
+cp "$cfg.perf" "$cfg"
+
+# Hand-set address family, intervals and CNIP routing take priority.
+yq -i '.proxy-providers.b.override.ip-version = "dual" |
+       .proxy-providers.b.health-check.interval = 120 |
+       .find-process-mode = "off"' "$cfg"
+echo 'bypass_cn_ip=true' >> "$root/settings.ini"
+tool reload
+check_path "$runtime"
+yq -e '
+  .tun.stack == "gvisor" and .find-process-mode == "off" and
+  .proxy-providers.b.override.ip-version == "dual" and
+  .proxy-providers.b.health-check.interval == 120
+' "$runtime"
+
+# Performance mode must also work without an active DNS cache. Opting out
+# restores the original file, and other network modes keep their own settings.
+cp "$cfg.perf" "$cfg"
+echo 'bypass_cn_ip=false
+mihomo_dns_provider=""' >> "$root/settings.ini"
+tool reload
+perf="$root/mihomo/.box-performance.yaml"
+check_path "$perf"
+yq -e '.tun.stack == "mixed" and .hosts."node.test" == null and
+  .proxy-providers.b.override == null and .find-process-mode == "strict"' "$perf"
+# TProxy gets shared optimizations, never TUN stack changes, even if a
+# manually managed template still contains an enabled TUN.
+echo 'network_mode=tproxy' >> "$root/settings.ini"
+tool reload
+check_path "$perf"
+yq -e '.tun.stack == "gvisor" and .find-process-mode == "strict" and
+  .proxy-providers.b.health-check.enable == false' "$perf"
+echo 'mihomo_dns_provider=b.yaml' >> "$root/settings.ini"
+tool reload
+check_path "$runtime"
+yq -e '.tun.stack == "gvisor" and .hosts."node.test" == "a.edge.test" and
+  .proxy-providers.b.override.ip-version == "ipv4"' "$runtime"
+echo 'mihomo_dns_provider=""
+network_mode=redirect' >> "$root/settings.ini"
+tool reload
+check_path "$cfg"
+echo 'network_mode=tun
+performance_mode=false' >> "$root/settings.ini"
+tool reload
+check_path "$cfg"
+cmp "$cfg" "$cfg.perf"
+
 echo "Mihomo subscription DNS tests passed"

@@ -22,6 +22,7 @@ save_mihomo_dns() {
   if [ -n "$1" ] && ! "${yq}" -o=json -I=0 '
     select(documentIndex == 0) |
     select((.dns | tag) == "!!map" and .dns.enable != false) |
+    (.ipv6 == false) as $ipv4only |
     .dns as $d |
     (($d.listen // "") | sub("^.*:"; "")) as $port |
     (($port | test("^[0-9]+$")) and ($d.proxy-server-nameserver | length) == 1 and
@@ -36,7 +37,7 @@ save_mihomo_dns() {
         (.key | test($domain)) and
         (.value | tag) == "!!str" and
         (.value | test($domain))))) as $aliases |
-      . = {"aliases": $aliases, "upstream": $d.nameserver}
+      . = {"aliases": $aliases, "upstream": $d.nameserver, "ipv4only": $ipv4only}
     ) |
     with(select($self == false);
       . = ($d | with_entries(select(.key | test(
@@ -57,47 +58,101 @@ save_mihomo_dns() {
   log Info "已提取 ${mihomo_dns_provider} 的 DNS，应用前将检查配置"
 }
 
-# 启动、检查和 API 重载使用同一份通过内核校验的配置，不把订阅 DNS 写回用户模板。
+# 一次读取模板和精简缓存。性能模式与 DNS 独立，运行配置通过内核校验后才发布。
+render_mihomo_config() {
+  local parser
+  parser=$(command -v yq) || parser="${box_dir}/bin/yq"
+  # 仅当所有组手选时才关闭 Box 默认的整组探测，自动选择、故障转移等保持不变。
+  BOX_MODE="${network_mode}" BOX_MIXED="${mihomo_mixed_stack:-true}" \
+  BOX_DNS="$1" BOX_FAST="$2" BOX_BYPASS="${bypass_cn_ip}" BOX_PROVIDER="${mihomo_dns_provider%.yaml}" \
+  "${parser}" -o=yaml '
+    (strenv(BOX_FAST) == "true") as $fast |
+    ((strenv(BOX_DNS) | select(length > 0) | load(.)) // {}) as $cache |
+    select(($cache | length) == 0 or .dns.enable == true) |
+    select($cache.aliases == null or (
+      ($cache.aliases | length) > 0 and .dns.use-hosts != false and
+      ((.dns.listen // "") | test("^(0[.]0[.]0[.]0|127[.]0[.]0[.]1|localhost)?:[1-9][0-9]{0,4}$"))
+    )) |
+    with(select($fast);
+      with(select(.find-process-mode == "always"); .find-process-mode = "strict") |
+      with(select(strenv(BOX_MODE) == "tun" and .tun.enable == true and .tun.stack == "gvisor" and
+                  strenv(BOX_MIXED) == "true" and strenv(BOX_BYPASS) != "true");
+        .tun.stack = "mixed"
+      ) |
+      # 仅改写旧模板的完整 OR 规则。保留其位置、目标及 IP 回退。
+      with(.rules[] | select(. == "OR,((RULE-SET,cn_ip),(RULE-SET,cn_domain),(RULE-SET,private_ip),(RULE-SET,private_domain)),国内直连");
+        . = "OR,((RULE-SET,cn_domain),(RULE-SET,private_domain),(RULE-SET,cn_ip),(RULE-SET,private_ip)),国内直连"
+      ) |
+      with(select((.proxy-groups | length) > 0 and
+                  ([.proxy-groups[] | select(.type != "select")] | length) == 0);
+        with(.proxy-providers[] | select(.health-check.enable == true and
+            .health-check.interval == 300 and .health-check.url == "https://cp.cloudflare.com");
+          .health-check.enable = false
+        )
+      )
+    ) |
+    with(select(($cache | length) > 0 and $cache.aliases == null); .dns *= $cache) |
+    with(select($cache.aliases != null);
+      $cache.aliases as $aliases |
+      (.dns.listen | split(":") | .[-1]) as $port |
+      .hosts = ($aliases * (.hosts // {})) |
+      .dns.use-hosts = true |
+      with(select(((.dns.proxy-server-nameserver // []) | length) == 0);
+        .dns.proxy-server-nameserver = .dns.nameserver
+      ) |
+      .dns.proxy-server-nameserver-policy *= ($aliases | with_entries(.value = [("udp://127.0.0.1:" + $port)])) |
+      .dns.nameserver-policy *= ($aliases | with_entries(.key = .value | .value = $cache.upstream)) |
+      with(select(.dns.enhanced-mode == "fake-ip" and (.dns.fake-ip-filter-mode // "blacklist") == "blacklist");
+        .dns.fake-ip-filter = (((.dns.fake-ip-filter // []) + ($aliases | keys) + [$aliases[]]) | unique)
+      ) |
+      (.global-ua == null) as $defaultUA |
+      with(select(.proxy-providers | has(strenv(BOX_PROVIDER))) | .proxy-providers[strenv(BOX_PROVIDER)];
+        # 与 box.tool subs 保持一致，防止定时刷新时取到另一种订阅格式。
+        with(select($fast and $defaultUA and .type == "http" and .header == null);
+          .header = {"User-Agent": ["ClashMeta"]}
+        ) |
+        with(select($fast and $cache.ipv4only == true and .override.ip-version == null);
+          .override.ip-version = "ipv4"
+        )
+      )
+    )
+  ' "${mihomo_config}"
+}
+
+# 只在纯 TUN 模式尝试系统 TCP 栈。大陆 IP 分流依赖 gVisor，保持原栈。
 check_mihomo_config() {
-  local report="$1" cache tmp parser
+  local report="$1" cache="" tmp fast=false
   local runtime="${box_dir}/mihomo/.box-dns.yaml"
   mihomo_effective_config="${mihomo_config}"
-  if [ "${runtime}" != "${mihomo_config}" ] && cache=$(mihomo_dns_cache) && [ -s "${cache}" ]; then
-    parser=$(command -v yq) || parser="${box_dir}/bin/yq"
-    # 运行时按模板当前监听端口回查，别名走订阅上游，其他订阅仍走本地解析。
+  if [ "${performance_mode}" = true ] && [ "${renew}" != true ]; then
+    case "${network_mode}" in
+      tun|tproxy) fast=true ;;
+    esac
+  fi
+  if ! cache=$(mihomo_dns_cache) || [ ! -s "${cache}" ]; then
+    cache=""
+    runtime="${box_dir}/mihomo/.box-performance.yaml"
+  fi
+
+  while [ "${runtime}" != "${mihomo_config}" ] && { [ -n "${cache}" ] || [ "${fast}" = true ]; }; do
     if tmp=$(mktemp "${runtime}.XXXXXX") &&
-       BOX_DNS="${cache}" "${parser}" -o=yaml '
-         select(.dns.enable == true) |
-         load(strenv(BOX_DNS)) as $cache |
-         select($cache.aliases == null or (
-           ($cache.aliases | length) > 0 and .dns.use-hosts != false and
-           ((.dns.listen // "") | test("^(0[.]0[.]0[.]0|127[.]0[.]0[.]1|localhost)?:[1-9][0-9]{0,4}$"))
-         )) |
-         with(select($cache.aliases == null); .dns *= $cache) |
-         with(select($cache.aliases != null);
-           $cache.aliases as $aliases |
-           (.dns.listen | split(":") | .[-1]) as $port |
-           .hosts = ($aliases * (.hosts // {})) |
-           .dns.use-hosts = true |
-           with(select(((.dns.proxy-server-nameserver // []) | length) == 0);
-             .dns.proxy-server-nameserver = .dns.nameserver
-           ) |
-           .dns.proxy-server-nameserver-policy *= ($aliases | with_entries(.value = [("udp://127.0.0.1:" + $port)])) |
-           .dns.nameserver-policy *= ($aliases | with_entries(.key = .value | .value = $cache.upstream)) |
-           with(select(.dns.enhanced-mode == "fake-ip" and (.dns.fake-ip-filter-mode // "blacklist") == "blacklist");
-             .dns.fake-ip-filter = (((.dns.fake-ip-filter // []) + ($aliases | keys) + [$aliases[]]) | unique)
-           )
-         )
-       ' "${mihomo_config}" > "${tmp}" 2>/dev/null &&
+       render_mihomo_config "${cache}" "${fast}" > "${tmp}" 2>/dev/null &&
        [ -s "${tmp}" ] &&
        "${bin_path}" -t -d "${box_dir}/mihomo" -f "${tmp}" > "${report}" 2>&1 &&
        mv -f "${tmp}" "${runtime}"; then
       mihomo_effective_config="${runtime}"
-      log Info "使用订阅 ${mihomo_dns_provider} 的 DNS"
+      [ "${fast}" = true ] && log Info "已应用 Mihomo ${network_mode} 性能配置"
+      [ -n "${cache}" ] && log Info "使用订阅 ${mihomo_dns_provider} 的 DNS"
       return 0
     fi
     rm -f "${tmp}"
-    log Warning "订阅 DNS 缓存、合并或校验失败，回退到本地配置，请执行 box.tool subs 刷新"
-  fi
+    if [ "${fast}" = true ] && [ -n "${cache}" ]; then
+      log Warning "Mihomo 性能配置校验失败，仅使用订阅 DNS 重试"
+      fast=false
+    else
+      log Warning "Mihomo 运行配置合并或校验失败，回退到本地配置"
+      break
+    fi
+  done
   "${bin_path}" -t -d "${box_dir}/mihomo" -f "${mihomo_config}" > "${report}" 2>&1
 }

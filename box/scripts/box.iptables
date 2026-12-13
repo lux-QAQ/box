@@ -1960,7 +1960,7 @@ box_etc() {
       ;;
   esac
   if [[ "${network_mode}" == @(mixed|tun) ]]; then
-    log Info "TUN 设备: ($tun_device), 协议栈: ${stack}"
+    log Info "TUN 设备: ($tun_device), 模板协议栈: ${stack}"
   fi
 }
 
@@ -2538,7 +2538,7 @@ apply_enhance_family() {
 
 apply_tun_family() {
   if [ "${performance_mode}" = "true" ] && [ "${iptables}" = "$IPV" ]; then
-    log Info "TUN 模式下忽略性能模式"
+    log Info "TUN 不使用 iptables 性能链，Mihomo 运行参数由核心启动脚本处理"
   fi
 
   if ! forward -I; then
