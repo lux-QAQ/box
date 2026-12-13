@@ -1,3 +1,9 @@
+## 1.2.8-iris.1 · 2026-12-13
+
+- 基于 boxproxy/box 1.2.8，增加指定订阅的 DNS 别名与实际监听端口适配。
+- 可选 Mihomo 性能模式，按条件启用 TUN mixed、IPv4 节点优先及手选组健康检查优化。校验失败时回退原配置。
+- 模块更新源指向 lux-QAQ/box。安装前请备份 /data/adb/box，不要与其他透明代理同时运行。
+
 #### Changelog 1.2.8 - 13-06-2026
 - fix(log): 统一脚本日志输出 (dfa2661)
 - fix(net): 修复 TUN 模式下黑白名单与 fake-ip 连接异常 (ec78ef8)

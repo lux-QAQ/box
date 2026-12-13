@@ -1,4 +1,17 @@
-# Box for Root
+# Box for Root & Box Iris
+
+一个仓库，两种安装方式。模块沿用 [boxproxy/box](https://github.com/boxproxy/box) 的目录和提交历史。独立 Android 应用使用 Jetpack Compose Material 3，原生控制器基于 [boxproxy/boxproxy](https://github.com/boxproxy/boxproxy) 的公开代码。
+
+| 版本 | 安装方式 | 源码及配置 |
+| --- | --- | --- |
+| [Box for Root 1.2.8-iris.1](https://github.com/lux-QAQ/box/releases/tag/module-v1.2.8-iris.1) | 通过 Magisk、KernelSU 或 APatch 安装 Release 内的 `box-*.zip` | [模块](box/) · [settings.ini](box/settings.ini) |
+| [Box Iris 1.1.1](https://github.com/lux-QAQ/box/releases/tag/apk-v1.1.1) | Android 10+ ARM64，独立 APK，内置 Mihomo v1.19.35 | [Android 工程](android/) · [Rust 控制器](android/runtime/src/) |
+
+**请只运行一套代理。** 两者分别管理配置和服务，透明代理都需要 Root。安装前备份配置，切换前停止原服务。请下载 Release 附件，GitHub 自动生成的 Source code ZIP 不能刷入。分支版尚需 Android 真机验证。
+
+[所有版本](https://github.com/lux-QAQ/box/releases) · [跟进上游和发版](docs/maintenance.md) · [APK 构建与测试](android/README.md) · [模块更新记录](CHANGELOG.md)
+
+## 模块使用说明
 
 `Box for Root` 是一个面向 Android Root 环境（Magisk / KernelSU / APatch）的透明代理工具箱模块。
 

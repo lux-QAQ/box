@@ -1,0 +1,4 @@
+{
+  "boxproxy/box": {"branch": "master", "commit": "ab94b4255f41ad5a66c2f67d61d76f97e19da244"},
+  "boxproxy/boxproxy": {"branch": "main", "commit": "c68d3471a5fc01494e965e436d69fd8c395cf7a4"}
+}
