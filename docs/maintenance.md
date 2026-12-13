@@ -12,6 +12,8 @@
 
 ## 发现更新
 
+[Upstream versions](https://github.com/lux-QAQ/box/actions/workflows/upstreams.yml) 每周一 UTC 03:17 运行，也可手动触发。打开运行详情的 Summary 查看比较结果。模块的拉取请求另由 [Module package check](https://github.com/lux-QAQ/box/actions/workflows/debug.yml) 检查。APK 的 Gradle 和 Rust 测试在发布环境中运行。
+
 安装 GitHub CLI 后，在仓库根目录执行 `python3 tools/upstreams.py`。脚本查询两个上游分支和 Mihomo 最新正式版，发现变化时打印比较或发布链接。默认只读，不自动合并、不替换运行中的核心。
 
 ### 模块
@@ -50,3 +52,24 @@ bash tests/check.sh
 2. APK 修改 android/app/build.gradle 的 versionName 和 versionCode。按 [APK 说明](../android/README.md) 准备签名，运行 Android 测试及 assembleRelease。用 `apksigner verify --print-certs` 比较旧版证书，确认能覆盖安装。私钥及密码留在安全的仓库外存储，丢失后无法沿用原签名。发布 APK 时附对应版本 Mihomo 源码。
 3. 测试包括 TProxy 和 TUN 的启动、重启、停止、DNS 别名、网络切换及卸载前清理。未在 Android 真机验证的构建须注明测试范围。固定设备、节点、网络和机房，再比较吞吐、空载延迟和负载延迟。
 4. 合并并推送到 master 后，从该提交创建对应标签和 GitHub Release。将 ZIP 或 APK、SHA256SUMS 及说明放入草稿。比对上传文件的大小和 GitHub API 返回的摘要，确认无订阅、密码或签名材料后再发布。独立发版时只更新对应产品的标签与下载入口，模块更新地址始终使用具体的模块标签。
+
+## GitHub Release 操作示例
+
+以下命令在仓库根目录执行。示例中的 TAG 必须改为尚未使用的新版本。将该产品待发布的文件单独放到仓库外的空目录，校验值与安装包须来自同一轮构建。
+
+```bash
+TAG=module-v1.2.8-iris.2
+git fetch origin master
+SHA=$(git rev-parse origin/master)
+gh release create "$TAG" --target "$SHA" --draft --prerelease --title "$TAG" --notes-file "$NOTES"
+gh release upload "$TAG" "$DIR"/*
+gh api repos/lux-QAQ/box/releases --jq '.[] | [.tag_name, .draft, (.assets[] | {name, size, digest})]'
+```
+
+如当前环境无法使用 GitHub 的附件上传域名，可以改用 [Upload verified release files](https://github.com/lux-QAQ/box/actions/workflows/release.yml)。工作流只向现有草稿上传文件，发布与签名仍为独立步骤。
+
+1. 用临时空 Git 仓库创建一个仅包含 `<TAG>/` 目录的独立提交，放入已经签名的 APK 或模块 ZIP、可选的内核源码 tar.gz 以及该目录内用 sha256sum 生成的 SHA256SUMS.txt。文件名不含空格，清单使用文件名本身。公开仓库的临时分支也会公开，禁止加入密钥、订阅和本地配置。
+2. 将这个提交推送到临时分支，记录其完整 SHA。使用 `gh workflow run release.yml --ref master -f tag="$TAG" -f source="$DIST_SHA"`。这里的 DIST_SHA 是临时产物提交，Release 标签仍指向 master 上实际构建的源码提交。
+3. 核对草稿的附件数量、大小和 SHA-256，确认说明正确后执行 `gh release edit "$TAG" --draft=false`。再通过公网链接下载，执行 `sha256sum -c SHA256SUMS.txt`。校验通过后可删除本次临时产物分支。
+
+旧版上游工作流含整仓打包、更新上游下载地址和 Telegram 推送步骤。合并上游时保留本仓库的工作流，避免将应用工程或签名文件装入模块。

@@ -11,6 +11,18 @@
 
 [所有版本](https://github.com/lux-QAQ/box/releases) · [跟进上游和发版](docs/maintenance.md) · [APK 构建与测试](android/README.md) · [模块更新记录](CHANGELOG.md)
 
+<p align="center">
+  <img src="docs/images/iris-light.png" width="29%" alt="Box Iris 浅色首页">
+  <img src="docs/images/iris-dark.png" width="29%" alt="Box Iris 深色首页">
+  <img src="docs/images/iris-settings.png" width="29%" alt="转发与性能设置">
+</p>
+
+### 维护入口
+
+- [上游版本检查](https://github.com/lux-QAQ/box/actions/workflows/upstreams.yml) 每周一检查模块、原生组件和 Mihomo 的新版本。
+- [模块打包检查](https://github.com/lux-QAQ/box/actions/workflows/debug.yml) 在相关拉取请求上校验脚本、DNS 和 ZIP，也可手动运行。
+- [APK 构建](android/README.md) 在 android 目录进行，证书与密码不进入仓库。
+
 ## 模块使用说明
 
 `Box for Root` 是一个面向 Android Root 环境（Magisk / KernelSU / APatch）的透明代理工具箱模块。
