@@ -1,0 +1,84 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+    id 'org.jetbrains.kotlin.plugin.compose'
+}
+def core = new groovy.json.JsonSlurper().parse(rootProject.file("mihomo.json"))
+android {
+    namespace 'dev.iris.box'
+    compileSdk 36
+    buildToolsVersion '36.0.0'
+    defaultConfig {
+        applicationId 'dev.iris.box'
+        minSdk 29
+        targetSdk 36
+        versionCode 3
+        versionName '1.1.1'
+        buildConfigField 'String', 'MIHOMO', '"' + core.tag + '"'
+        ndk { abiFilters 'arm64-v8a' }
+    }
+    signingConfigs {
+        local {
+            if (System.getenv('IRIS_KEYSTORE')) {
+                storeFile file(System.getenv('IRIS_KEYSTORE'))
+                storePassword file(System.getenv('IRIS_PASSWORD_FILE')).text.trim()
+                keyAlias 'iris'
+                keyPassword storePassword
+            }
+        }
+    }
+    buildTypes {
+        release {
+            if (System.getenv('IRIS_KEYSTORE')) signingConfig signingConfigs.local
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'rules.pro'
+        }
+    }
+    buildFeatures { compose true; buildConfig true }
+    packaging { jniLibs { useLegacyPackaging true; keepDebugSymbols += ['**/libirisctl.so','**/libmihomo.so'] } }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    testOptions.unitTests.includeAndroidResources = true
+}
+kotlin { compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 } }
+dependencies {
+    implementation platform('androidx.compose:compose-bom:2025.05.01')
+    implementation 'androidx.activity:activity-compose:1.10.1'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.9.0'
+    implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.9.0'
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.compose.foundation:foundation'
+    implementation 'androidx.compose.ui:ui'
+    implementation 'org.yaml:snakeyaml:2.4'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+}
+
+// Optional offline SDK cache for repeatable screenshot tests.
+tasks.withType(Test).configureEach {
+    if (System.getenv('ROBOLECTRIC_SDK_DIR')) {
+        systemProperty 'robolectric.dependency.dir', System.getenv('ROBOLECTRIC_SDK_DIR')
+        systemProperty 'robolectric.offline', 'true'
+    }
+    maxHeapSize = '2500m'
+}
+
+// Avoid accidentally shipping a UI-only APK after a clean checkout.
+tasks.register('checkRuntime') {
+    doLast {
+        def runtime = file("src/main/jniLibs/arm64-v8a/libmihomo.so")
+        if (!runtime.isFile() || java.security.MessageDigest.getInstance("SHA-256").digest(runtime.bytes).encodeHex().toString() != core.android_sha256) {
+            throw new GradleException("Mihomo mismatch. Run python3 prepare.py before building.")
+        }
+        ['libirisctl.so', 'libmihomo.so'].each { name ->
+            def binary = file("src/main/jniLibs/arm64-v8a/$name")
+            if (!binary.isFile() || binary.length() == 0) {
+                throw new GradleException("Missing $name. Run python3 prepare.py from the project root.")
+            }
+        }
+    }
+}
+tasks.named('preBuild') { dependsOn('checkRuntime') }

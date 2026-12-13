@@ -1,0 +1,15 @@
+/build/
+/libs/
+/native/
+/runtime/target/
+*.p12
+*.jks
+.gradle/
+.kotlin/
+.idea/
+app/build/
+app/src/main/jniLibs/
+local.properties
+*.keystore
+*.iml
+/runtime/.cargo/

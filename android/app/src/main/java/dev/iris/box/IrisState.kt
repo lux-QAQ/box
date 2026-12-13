@@ -1,0 +1,80 @@
+package dev.iris.box
+
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+internal data class Subscription(
+    val id: String,
+    val name: String,
+    val size: Int,
+    val aliases: Int,
+    val remote: Boolean,
+)
+
+internal data class Node(val name: String, val protocol: String)
+
+internal data class Group(
+    val name: String,
+    val selected: String,
+    val selectable: Boolean,
+    val nodes: List<Node>,
+)
+
+internal data class Traffic(val down: List<Long> = emptyList(), val up: List<Long> = emptyList()) {
+    fun sample(d: Long, u: Long) = Traffic(down.takeLast(29) + d, up.takeLast(29) + u)
+}
+
+internal data class Probe(
+    val running: Boolean = false,
+    val samples: List<Int> = emptyList(),
+    val location: String = "",
+) {
+    val median: String
+        get() {
+            if (samples.isEmpty()) return "—"
+            val sorted = samples.sorted()
+            return ((sorted[(sorted.size - 1) / 2] + sorted[sorted.size / 2]) / 2.0)
+                .roundToInt()
+                .toString()
+        }
+
+    val jitter: String
+        get() =
+            if (samples.size < 2) "—"
+            else "%.1f".format(Locale.US, samples.zipWithNext { a, b -> abs(a - b) }.average())
+}
+
+internal data class IrisState(
+    val subscriptions: List<Subscription> = emptyList(),
+    val selectedId: String = "",
+    val groups: List<Group> = emptyList(),
+    val groupName: String = "",
+    val mode: String = "tproxy",
+    val fast: Boolean = true,
+    val tcp: Boolean = false,
+    val activeFast: Boolean = true,
+    val activeTcp: Boolean = false,
+    val theme: Int = 0,
+    val dynamic: Boolean = false,
+    val online: Boolean = false,
+    val pid: Boolean = false,
+    val busy: Boolean = false,
+    val loading: Boolean = true,
+    val external: Boolean = false,
+    val port: Int = 19090,
+    val delays: Map<String, Int> = emptyMap(),
+    val history: List<String> = emptyList(),
+) {
+    val current
+        get() = subscriptions.find { it.id == selectedId }
+
+    val group
+        get() = groups.find { it.name == groupName } ?: groups.firstOrNull()
+
+    val modeLabel
+        get() = if (external) "本机接口" else if (mode == "tun") "TUN" else "TProxy"
+
+    val locked
+        get() = busy || pid || loading
+}

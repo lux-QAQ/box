@@ -1,0 +1,12 @@
+ipv6: false
+external-controller: 0.0.0.0:8888
+allow-lan: true
+hosts:
+  relay.example.test: gateway.example.test
+dns:
+  nameserver:
+    - https://resolver.example.test/dns-query
+proxies:
+  - { name: "示例 A", type: anytls, server: relay.example.test, port: 443, password: example-only, routing-mark: 1234 }
+  - { name: "示例 B", type: socks5, server: 192.0.2.1, port: 1080 }
+rules: [MATCH,DIRECT]

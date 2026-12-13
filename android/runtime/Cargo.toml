@@ -1,0 +1,17 @@
+[package]
+name = "irisctl"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.97"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[dependencies]
+jsonc-parser = { version = "0.33.0", features = ["serde", "serde_json"] }
+libc = "0.2"
+serde_json = { version = "1.0", features = ["preserve_order"] }
+serde_norway = "0.9.42"
