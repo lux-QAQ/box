@@ -10,7 +10,7 @@ import subprocess
 import urllib.request
 
 ROOT = Path(__file__).resolve().parent
-ABI = ROOT / "app/src/main/jniLibs/arm64-v8a"
+ABI = ROOT / "app/src/main/assets/runtime/arm64-v8a"
 LOCK = json.loads((ROOT / "mihomo.json").read_text())
 TAG = LOCK["tag"]
 CORE_URL = f"https://github.com/MetaCubeX/mihomo/releases/download/{TAG}/mihomo-android-arm64-v8-{TAG}.gz"
@@ -47,7 +47,7 @@ def fetch(url, dest, checksum, compressed=None):
 
 
 def main():
-    fetch(CORE_URL, ABI / "libmihomo.so", CORE, CORE_GZ)
+    fetch(CORE_URL, ABI / "mihomo", CORE, CORE_GZ)
     fetch(YAML_URL, ROOT / "libs/snakeyaml.jar", YAML)
     env = os.environ.copy()
     if "ANDROID_NDK_HOME" in env:
@@ -61,7 +61,7 @@ def main():
     runtime = ROOT / "runtime"
     target = "aarch64-linux-android"
     subprocess.run(["cargo", "build", "--release", "--locked", "--target", target], cwd=runtime, env=env, check=True)
-    shutil.copyfile(runtime / "target" / target / "release/irisctl", ABI / "libirisctl.so")
+    shutil.copyfile(runtime / "target" / target / "release/irisctl", ABI / "irisctl")
 
 
 if __name__ == "__main__":

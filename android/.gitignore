@@ -13,3 +13,4 @@ local.properties
 *.keystore
 *.iml
 /runtime/.cargo/
+app/src/main/assets/runtime/

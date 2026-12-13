@@ -1,6 +1,10 @@
-# Box Iris 1.1.1
+# Box Iris 1.1.2
 
 面向 Android 10 及以上 ARM64 设备的独立应用，包名为 `dev.iris.box`。使用 Kotlin、Jetpack Compose Material 3 和内置 Mihomo v1.19.35。透明代理需要 Root 和系统内核支持。允许与 BoxProxy 同机安装，请勿同时开启两个透明代理。
+
+## 安装与升级
+
+1.1.2 针对 1.1.1 在部分安装器出现的 `Failed to extract native libraries, res=-18` 调整了打包方式。包名和发布签名沿用旧版。已有旧版时，先停止服务再覆盖安装，保留订阅和设置。首次启动内置代理需要额外约 65 MB 可用空间，用于在私有目录中准备 Mihomo 和控制器。仅打开界面不会写入这两个文件。
 
 ## 首次使用
 
@@ -39,11 +43,18 @@ python3 prepare.py
 
 发布版开启 R8 和资源压缩。设置 IRIS_KEYSTORE 为自己的密钥库绝对路径，IRIS_PASSWORD_FILE 为只读密码文件路径，密钥别名为 iris，密钥和库共用密码。然后运行 `./gradlew :app:assembleRelease`。没有密钥时输出未签名发布包。交付 APK 使用本地测试签名，私钥未分发。用不同密钥自建后无法直接覆盖该包，请先备份订阅并停止服务。
 
+将 Android SDK Build Tools 36.0.0 加入 PATH 后，在构建目录 android 下运行以下命令。检查项涵盖签名、清单、JNI 库压缩与对齐、ELF 段对齐及内置程序摘要。
+
+```bash
+python3 tests/check-apk.py app/build/outputs/apk/release/app-release.apk
+```
+
 ## 维护入口
 
 - IrisActivity.kt 管理导航、生命周期和授权确认。新增一级页面时添加 Page 条目及对应页面分支。
 - Design.kt 统一配色、形状和常用组件。Chart.kt 共享流量和延迟图。各个 Screen.kt 独立负责页面与局部交互。
 - IrisState.kt 定义状态和指标。IrisViewModel.kt 管理协程与操作，独立发布实时流量和测速数据。SnapshotReader.kt 将本地数据和控制接口结果转换成 UI 快照。
+- RuntimeAssets.java 将独立程序从 assets 流式写入私有目录，校验 SHA-256 后原子替换。内容匹配时复用文件，停止服务时只需控制器。JNI 库由 Android 从 APK 直接加载。
 - Engine.java 负责存储、网络和固定 Root 命令。Profiles.java 校验与转换订阅。runtime/src/main.rs 管理进程生命周期，runtime/src/rules 负责转发。
 - app/src/test 下的 Robolectric 测试覆盖导航、主题、统计和订阅存储。tests/fixture.yaml 仅含示例域名及保留地址。
 

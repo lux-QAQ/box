@@ -104,9 +104,7 @@ fn run() -> Result<()> {
     if !dir.ends_with("dev.iris.box/files/iris") {
         return Err("invalid home".into());
     }
-    let bin = env::current_exe()
-        .map_err(io)?
-        .with_file_name("libmihomo.so");
+    let bin = env::current_exe().map_err(io)?.with_file_name("mihomo");
     let mut c = runtime(&a[2], &a[3], &bin)?;
     c.performance_mode = a[4] == "fast";
     let r = Runner::new(false, false);
@@ -194,7 +192,7 @@ mod tests {
         let dir = env::var("IRIS_TEST_DIR").unwrap();
         for mode in ["tun", "tproxy"] {
             let home = Path::new(&dir).join(mode);
-            let c = runtime(home.to_str().unwrap(), mode, Path::new("/tmp/libmihomo.so")).unwrap();
+            let c = runtime(home.to_str().unwrap(), mode, Path::new("/tmp/mihomo")).unwrap();
             assert_eq!(c.source_config_path(), home.join("mihomo/config.yaml"));
             assert_eq!(c.tproxy_port, "9898");
             assert_eq!(c.mihomo_dns_port, "1053");
@@ -206,7 +204,7 @@ mod tests {
     #[test]
     fn modes_and_isolation() {
         for mode in ["tun", "tproxy"] {
-            let c = runtime("/tmp/iris-test", mode, Path::new("/tmp/libmihomo.so")).unwrap();
+            let c = runtime("/tmp/iris-test", mode, Path::new("/tmp/mihomo")).unwrap();
             assert_eq!(c.network_mode.as_str(), mode);
             assert_eq!(c.tproxy_port, "9898");
             assert!(c.performance_mode);

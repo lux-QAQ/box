@@ -4,6 +4,9 @@ plugins {
     id 'org.jetbrains.kotlin.plugin.compose'
 }
 def core = new groovy.json.JsonSlurper().parse(rootProject.file("mihomo.json"))
+def runtimeDir = file('src/main/assets/runtime/arm64-v8a')
+def ctl = new File(runtimeDir, 'irisctl')
+def sha256 = { f -> java.security.MessageDigest.getInstance('SHA-256').digest(f.bytes).encodeHex().toString() }
 android {
     namespace 'dev.iris.box'
     compileSdk 36
@@ -12,9 +15,11 @@ android {
         applicationId 'dev.iris.box'
         minSdk 29
         targetSdk 36
-        versionCode 3
-        versionName '1.1.1'
+        versionCode 4
+        versionName '1.1.2'
         buildConfigField 'String', 'MIHOMO', '"' + core.tag + '"'
+        buildConfigField 'String', 'MIHOMO_SHA256', '"' + core.android_sha256 + '"'
+        buildConfigField 'String', 'IRISCTL_SHA256', '"' + (ctl.isFile() ? sha256(ctl) : '') + '"'
         ndk { abiFilters 'arm64-v8a' }
     }
     signingConfigs {
@@ -36,7 +41,9 @@ android {
         }
     }
     buildFeatures { compose true; buildConfig true }
-    packaging { jniLibs { useLegacyPackaging true; keepDebugSymbols += ['**/libirisctl.so','**/libmihomo.so'] } }
+    // Ignore stale executable copies in jniLibs left by pre-1.1.2 builds.
+    sourceSets.main.jniLibs.srcDirs = []
+    packaging { jniLibs { useLegacyPackaging false } }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
@@ -69,15 +76,12 @@ tasks.withType(Test).configureEach {
 // Avoid accidentally shipping a UI-only APK after a clean checkout.
 tasks.register('checkRuntime') {
     doLast {
-        def runtime = file("src/main/jniLibs/arm64-v8a/libmihomo.so")
-        if (!runtime.isFile() || java.security.MessageDigest.getInstance("SHA-256").digest(runtime.bytes).encodeHex().toString() != core.android_sha256) {
+        def runtime = new File(runtimeDir, 'mihomo')
+        if (!runtime.isFile() || sha256(runtime) != core.android_sha256) {
             throw new GradleException("Mihomo mismatch. Run python3 prepare.py before building.")
         }
-        ['libirisctl.so', 'libmihomo.so'].each { name ->
-            def binary = file("src/main/jniLibs/arm64-v8a/$name")
-            if (!binary.isFile() || binary.length() == 0) {
-                throw new GradleException("Missing $name. Run python3 prepare.py from the project root.")
-            }
+        if (!ctl.isFile() || ctl.length() == 0) {
+            throw new GradleException("Missing irisctl. Run python3 prepare.py before building.")
         }
     }
 }

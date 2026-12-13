@@ -5,7 +5,7 @@
 | 版本 | 安装方式 | 源码及配置 |
 | --- | --- | --- |
 | [Box for Root 1.2.8-iris.1](https://github.com/lux-QAQ/box/releases/tag/module-v1.2.8-iris.1) | 通过 Magisk、KernelSU 或 APatch 安装 Release 内的 `box-*.zip` | [模块](box/) · [settings.ini](box/settings.ini) |
-| [Box Iris 1.1.1](https://github.com/lux-QAQ/box/releases/tag/apk-v1.1.1) | Android 10+ ARM64，独立 APK，内置 Mihomo v1.19.35 | [Android 工程](android/) · [Rust 控制器](android/runtime/src/) |
+| [Box Iris 1.1.2](https://github.com/lux-QAQ/box/releases/tag/apk-v1.1.2) | Android 10+ ARM64，独立 APK，内置 Mihomo v1.19.35 | [Android 工程](android/) · [Rust 控制器](android/runtime/src/) |
 
 **请只运行一套代理。** 两者分别管理配置和服务，透明代理都需要 Root。安装前备份配置，切换前停止原服务。请下载 Release 附件，GitHub 自动生成的 Source code ZIP 不能刷入。分支版尚需 Android 真机验证。
 

@@ -49,7 +49,7 @@ bash tests/check.sh
 ## 发布清单
 
 1. 模块修改 module.prop、update.json 和 CHANGELOG.md，versionCode 递增。安装 mksh、BusyBox、Mike Farah yq v4、Mihomo、zip 和 unzip，运行 `bash tools/check-module.sh`。从干净的 Git 检出构建，只有已跟踪的安装文件会进入 ZIP。保留模块 ID，更新源指向 lux-QAQ/box。
-2. APK 修改 android/app/build.gradle 的 versionName 和 versionCode。按 [APK 说明](../android/README.md) 准备签名，运行 Android 测试及 assembleRelease。用 `apksigner verify --print-certs` 比较旧版证书，确认能覆盖安装。私钥及密码留在安全的仓库外存储，丢失后无法沿用原签名。发布 APK 时附对应版本 Mihomo 源码。
+2. APK 修改 android/app/build.gradle 的 versionName 和 versionCode。按 [APK 说明](../android/README.md) 准备签名，运行 Android 测试及 assembleRelease。运行 `python3 android/tests/check-apk.py <已签名的APK路径>` 检查安装包结构，比较输出和旧版证书摘要。私钥及密码留在安全的仓库外存储，丢失后无法沿用原签名。发布 APK 时附对应版本 Mihomo 源码。
 3. 测试包括 TProxy 和 TUN 的启动、重启、停止、DNS 别名、网络切换及卸载前清理。未在 Android 真机验证的构建须注明测试范围。固定设备、节点、网络和机房，再比较吞吐、空载延迟和负载延迟。
 4. 合并并推送到 master 后，从该提交创建对应标签和 GitHub Release。将 ZIP 或 APK、SHA256SUMS 及说明放入草稿。比对上传文件的大小和 GitHub API 返回的摘要，确认无订阅、密码或签名材料后再发布。独立发版时只更新对应产品的标签与下载入口，模块更新地址始终使用具体的模块标签。
 

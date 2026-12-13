@@ -15,7 +15,7 @@ import org.json.*;
 /** All methods doing I/O run off the UI thread. The root CLI accepts fixed verbs only. */
 final class Engine {
   final Context app;
-  final File home, store, ctl, manifest;
+  final File home, store, manifest;
   final SharedPreferences prefs;
   static final String LOW = "fast", TCP = "tcp";
 
@@ -23,7 +23,6 @@ final class Engine {
     app = context.getApplicationContext();
     home = new File(app.getFilesDir(), "iris");
     store = new File(home, "profiles");
-    ctl = new File(app.getApplicationInfo().nativeLibraryDir, "libirisctl.so");
     manifest = new File(home, "mihomo/config.yaml");
     prefs = app.getSharedPreferences("iris", 0);
     if (!prefs.contains("token"))
@@ -135,7 +134,6 @@ final class Engine {
   synchronized String command(String verb) throws Exception {
     if (!Arrays.asList("start", "stop", "restart").contains(verb))
       throw new IllegalArgumentException();
-    if (!ctl.isFile()) throw new IOException("未检测到 ARM64 运行组件");
     Profile p = profile();
     if (!verb.equals("stop")) {
       if (!p.initialized) throw new IOException("请先添加订阅");
@@ -153,6 +151,7 @@ final class Engine {
         throw new IOException("无法创建运行目录");
     }
     if (!p.mode.equals("tproxy") && !p.mode.equals("tun")) throw new IOException("不支持此模式");
+    File ctl = RuntimeAssets.prepare(app.getAssets(), home, !verb.equals("stop"));
     String exec =
         "'" + ctl + "' " + verb + " '" + home + "' " + p.mode + (p.low ? " fast" : " normal");
     Process process =
