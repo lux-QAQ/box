@@ -60,7 +60,18 @@ internal fun ModuleSettings(s: IrisState, model: IrisViewModel) {
                     OptionRow(
                         category.icon,
                         category.title,
-                        entries.take(2).joinToString(" · ") { it.label },
+                        entries.take(2).joinToString(" · ") { item ->
+                            val current = module.settings.getValue(item)
+                            val friendly =
+                                when (current) {
+                                    "true",
+                                    "enable" -> "开"
+                                    "false",
+                                    "disable" -> "关"
+                                    else -> current.uppercase()
+                                }
+                            item.label + " " + friendly
+                        },
                         { open = if (expanded) -1 else i },
                     ) {
                         Box(Modifier.rotate(angle)) {
@@ -75,7 +86,19 @@ internal fun ModuleSettings(s: IrisState, model: IrisViewModel) {
                             entries.forEach { item ->
                                 val value = module.settings.getValue(item)
                                 val applied = module.applied[item]
-                                val enabled = !s.busy && !s.loading
+                                val enabled =
+                                    !s.busy &&
+                                        !s.loading &&
+                                        when (item) {
+                                            DnsTcp,
+                                            DnsUdp -> module.settings[Dns] != "disable"
+                                            Wifi,
+                                            Mobile -> module.settings[Network] != "false"
+                                            Mixed ->
+                                                module.settings[Mode] == "tun" &&
+                                                    module.settings[Fast] == "true"
+                                            else -> true
+                                        }
                                 Row(
                                     Modifier.fillMaxWidth().heightIn(min = 50.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -153,10 +176,7 @@ internal fun ModuleSettings(s: IrisState, model: IrisViewModel) {
             }
         }
     }
-    if (module.installed)
-        Hint(
-            if (module.pending) "运行状态与已存设置不同，请在模块中重启服务。" else "修改会保存到 settings.ini。转发设置在下次启动模块时生效。"
-        )
+    if (module.installed) Hint(if (module.pending) "运行状态与已存设置不同，请在模块中重启服务。" else "转发设置在下次启动模块时生效。")
     if (ask)
         Confirm(
             "启用模块联动",
@@ -189,7 +209,7 @@ internal fun Swatches(s: IrisState, model: IrisViewModel) {
                             else Modifier
                         )
                         .padding(5.dp)
-                        .background(ink.day, CircleShape),
+                        .background(ink.light.primary, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (chosen)

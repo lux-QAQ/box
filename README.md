@@ -5,9 +5,9 @@
 | 版本 | 安装方式 | 源码及配置 |
 | --- | --- | --- |
 | [Box for Root 1.2.8-iris.1](https://github.com/lux-QAQ/box/releases/tag/module-v1.2.8-iris.1) | 通过 Magisk、KernelSU 或 APatch 安装 Release 内的 `box-*.zip` | [模块](box/) · [settings.ini](box/settings.ini) |
-| [Box Iris 1.2.0](https://github.com/lux-QAQ/box/releases/tag/apk-v1.2.0) | Android 10+ ARM64，独立 APK，内置 Mihomo v1.19.35 | [Android 工程](android/) · [Rust 控制器](android/runtime/src/) |
+| [Box Iris 1.3.0](https://github.com/lux-QAQ/box/releases/tag/apk-v1.3.0) | Android 10+ ARM64，独立 APK，内置 Mihomo v1.19.35 | [图标](docs/images/iris-icon.png) · [Android 工程](android/) · [Rust 控制器](android/runtime/src/) |
 
-**请只运行一套代理。** Box Iris 可连接已启动的模块。默认探测本机 9090 端口，自定义端口或需要管理模块设置时，进入「设置 → Box 模块联动」授权。安装前备份配置，切换前停止原服务。请下载 Release 附件，GitHub 自动生成的 Source code ZIP 不能刷入。分支版尚需 Android 真机验证。
+**请只运行一套代理。** Box Iris 可连接已启动的模块。默认探测本机 9090 端口，自定义端口或需要管理模块设置时，点首页状态卡右侧的「连接模块」或服务名称，在「Box 模块联动」中授权。安装前备份配置，切换前停止原服务。请下载 Release 附件，GitHub 自动生成的 Source code ZIP 不能刷入。分支版尚需 Android 真机验证。
 
 [所有版本](https://github.com/lux-QAQ/box/releases) · [跟进上游和发版](docs/maintenance.md) · [APK 构建与测试](android/README.md) · [模块更新记录](CHANGELOG.md)
 
@@ -16,6 +16,16 @@
   <img src="docs/images/iris-dark.png" width="29%" alt="Box Iris 深色首页">
   <img src="docs/images/iris-settings.png" width="29%" alt="转发与性能设置">
 </p>
+
+<details>
+<summary>查看模块联动和节点页示例（模拟数据）</summary>
+<p align="center">
+  <img src="docs/images/iris-module-demo.png" width="29%" alt="模块已连接的模拟界面">
+  <img src="docs/images/iris-nodes-demo.png" width="29%" alt="节点查找和批量延迟测试示例">
+  <img src="docs/images/iris-settings-demo.png" width="29%" alt="模块设置示例">
+</p>
+图中的节点、流量、进程号和延迟为界面测试数据。
+</details>
 
 ### 维护入口
 

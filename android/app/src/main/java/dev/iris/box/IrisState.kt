@@ -66,7 +66,7 @@ internal data class IrisState(
     val integrate: Boolean = false,
     val explicit: Boolean = false,
     val authRequired: Boolean = false,
-    val palette: Int = 0,
+    val palette: Int = defaultPalette,
     val external: Boolean = false,
     val port: Int = 19090,
     val delays: Map<String, Int> = emptyMap(),
@@ -88,7 +88,7 @@ internal data class IrisState(
                     (module.applied[ModuleOption.Mode]
                             ?: module.settings[ModuleOption.Mode]
                             ?: "模块")
-                        .uppercase()
+                        .let { if (it.equals("tproxy", true)) "TProxy" else it.uppercase() }
                 external -> "本机接口"
                 mode == "tun" -> "TUN"
                 else -> "TProxy"
@@ -103,19 +103,10 @@ internal data class IrisState(
             }
 
     val running
-        get() = online || managedModule || authRequired
+        get() = online || module.running
 
     val status
-        get() =
-            when {
-                busy -> "处理中"
-                loading -> "检测中"
-                online -> "已连接"
-                managedModule -> "运行中"
-                authRequired -> "待授权"
-                pid -> "待确认"
-                else -> "未连接"
-            }
+        get() = service.title
 
     val locked
         get() = busy || pid || loading

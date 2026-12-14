@@ -93,7 +93,7 @@ internal class SnapshotReader(private val engine: Engine) {
                             ?: option.values.first()
                     },
                 integrate = prefs.getBoolean("integrate", false),
-                palette = prefs.getInt("palette", 0),
+                palette = prefs.getInt("palette", defaultPalette),
                 dynamic = prefs.getBoolean("dynamic", false),
                 history = List(history.length()) { history.optString(it) },
                 loading = false,

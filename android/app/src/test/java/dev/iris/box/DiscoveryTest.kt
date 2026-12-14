@@ -55,14 +55,57 @@ class DiscoveryTest {
         val finder = ControllerDiscovery(e, { m }) { false }
         assertEquals(9790, finder.resolve(false).endpoint.port)
         assertEquals(9790, finder.resolve(true).endpoint.port)
-        assertThrows(IOException::class.java) { finder.beforeStart() }
+        assertThrows(ModuleAlreadyRunning::class.java) { finder.beforeStart() }
         val s = IrisState(loading = false, external = true, module = m)
         assertEquals("运行中", s.status)
-        assertEquals("TPROXY", s.modeLabel)
+        assertEquals("tproxy", m.applied[ModuleOption.Mode])
+        assertEquals("TProxy", s.modeLabel)
         assertFalse(s.online)
         assertThrows(IOException::class.java) {
             ControllerDiscovery(e, { ModuleStatus(failed = true) }) { false }.beforeStart()
         }
+    }
+
+    @Test
+    fun preflightRemembersOnlyTheVerifiedMihomoPort() {
+        var reads = 0
+        var listening = true
+        val finder =
+            ControllerDiscovery(
+                engine,
+                {
+                    reads++
+                    ModuleStatus(true, 123, "mihomo", 17993)
+                },
+            ) {
+                assertTrue(it.key.isBlank())
+                listening && it.port == 17993
+            }
+        assertThrows(ModuleAlreadyRunning::class.java) { finder.beforeStart() }
+        val detected = finder.resolve(false)
+        assertEquals(17993, detected.endpoint.port)
+        assertTrue(detected.endpoint.external)
+        assertFalse(detected.module.installed)
+        listening = false
+        assertFalse(finder.resolve(false).endpoint.external)
+        assertEquals(1, reads)
+    }
+
+    @Test
+    fun manualKeyWorksWithStalePrivatePidAndVerifiedModule() {
+        val e = engine
+        e.prefs
+            .edit()
+            .putBoolean("integrate", true)
+            .putBoolean("explicit", true)
+            .putString("secret", "custom-token")
+            .putInt("port", 9098)
+            .commit()
+        val finder = ControllerDiscovery(e, { ModuleStatus(true, 123, "mihomo", 9098) }) { false }
+        val target = finder.resolve(true)
+        assertTrue(target.endpoint.external)
+        assertEquals("custom-token", target.endpoint.key)
+        assertEquals(9098, target.endpoint.port)
     }
 
     @Test

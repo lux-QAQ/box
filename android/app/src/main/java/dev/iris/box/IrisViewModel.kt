@@ -16,7 +16,14 @@ import org.json.JSONArray
 internal class IrisViewModel(app: Application) : AndroidViewModel(app) {
     private val engine = Engine(app)
     private val prefs = engine.prefs
-    private val mutable = MutableStateFlow(IrisState(theme = prefs.getInt("theme", 0)))
+    private val mutable =
+        MutableStateFlow(
+            IrisState(
+                theme = prefs.getInt("theme", 0),
+                palette = prefs.getInt("palette", defaultPalette),
+                dynamic = prefs.getBoolean("dynamic", false),
+            )
+        )
     val state = mutable.asStateFlow()
     private val data = MutableStateFlow(Traffic())
     val traffic = data.asStateFlow()
@@ -24,9 +31,14 @@ internal class IrisViewModel(app: Application) : AndroidViewModel(app) {
     val probe = test.asStateFlow()
     private val notices = Channel<String>(Channel.BUFFERED)
     val messages = notices.receiveAsFlow()
+    private val moduleDetections = Channel<Unit>(Channel.CONFLATED)
+    val foundModule = moduleDetections.receiveAsFlow()
     private var testJob: Job? = null
     private var refreshJob: Job? = null
-    private val requests = kotlinx.coroutines.sync.Semaphore(4)
+    private val latency =
+        NodeLatency(viewModelScope, engine::delay) { name, result ->
+            mutable.update { it.copy(delays = it.delays + (name to result)) }
+        }
 
     fun notifyUser(message: String) {
         notices.trySend(message)
@@ -37,7 +49,7 @@ internal class IrisViewModel(app: Application) : AndroidViewModel(app) {
     // Check liveness off the main thread. Do not parse large subscriptions on every tick.
     private var lastRootCheck = 0L
 
-    suspend fun recheck() {
+    suspend fun recheck(streaming: Boolean) {
         val s = state.value
         if (s.loading || s.busy || refreshJob?.isActive == true) return
         val now = android.os.SystemClock.elapsedRealtime()
@@ -47,6 +59,8 @@ internal class IrisViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) {
                 val target = engine.active ?: return@withContext true
                 if (rootDue && ModuleBridge.read() != s.module) return@withContext true
+                if (streaming && s.online && !rootDue && data.value.down.isNotEmpty())
+                    return@withContext false
                 val probe = if (!s.pid && !s.external) Engine.Endpoint(9090, "", true) else target
                 try {
                     val available =
@@ -58,7 +72,13 @@ internal class IrisViewModel(app: Application) : AndroidViewModel(app) {
                     s.online || s.authRequired || (s.external && !s.explicit && !s.managedModule)
                 }
             }
-        if (changed && state.value == s) refresh()
+        if (
+            changed &&
+                !state.value.busy &&
+                state.value.port == s.port &&
+                refreshJob?.isActive != true
+        )
+            refresh()
     }
 
     fun refresh() {
@@ -70,13 +90,14 @@ internal class IrisViewModel(app: Application) : AndroidViewModel(app) {
                     val snapshot = withContext(Dispatchers.IO) { snapshots.load(state.value) }
                     val next = snapshot.state
                     if (next.integrate) lastRootCheck = android.os.SystemClock.elapsedRealtime()
-                    engine.active = snapshot.endpoint
-                    if (
-                        next.selectedId != state.value.selectedId ||
+                    val swapped =
+                        !Engine.sameEndpoint(engine.active, snapshot.endpoint) ||
+                            next.selectedId != state.value.selectedId ||
                             next.online != state.value.online ||
-                            next.port != state.value.port ||
-                            next.external != state.value.external
-                    ) {
+                            next.module.pid != state.value.module.pid
+                    engine.active = snapshot.endpoint
+                    if (swapped) {
+                        latency.cancel()
                         cancelProbe()
                         test.value = Probe()
                         data.value = Traffic()
@@ -84,14 +105,24 @@ internal class IrisViewModel(app: Application) : AndroidViewModel(app) {
                     mutable.value =
                         next.copy(
                             theme = state.value.theme,
-                            palette = prefs.getInt("palette", 0),
-                            groupName = state.value.groupName,
+                            palette = prefs.getInt("palette", defaultPalette),
+                            groupName = if (swapped) "" else state.value.groupName,
+                            delays = if (swapped) emptyMap() else state.value.delays,
                             dynamic = prefs.getBoolean("dynamic", false),
                         )
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    mutable.update { it.copy(loading = false, online = false) }
+                    latency.cancel()
+                    engine.active = null
+                    mutable.update {
+                        it.copy(
+                            loading = false,
+                            online = false,
+                            groups = emptyList(),
+                            delays = emptyMap(),
+                        )
+                    }
                     notifyUser("配置读取失败，请检查订阅")
                 }
             }
@@ -101,6 +132,7 @@ internal class IrisViewModel(app: Application) : AndroidViewModel(app) {
     private fun edit(operation: () -> String) {
         if (state.value.busy) return
         cancelProbe()
+        cancelDelays()
         refreshJob?.cancel()
         mutable.update { it.copy(busy = true) }
         viewModelScope.launch {
@@ -108,6 +140,9 @@ internal class IrisViewModel(app: Application) : AndroidViewModel(app) {
                 notifyUser(withContext(Dispatchers.IO) { operation() })
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: ModuleAlreadyRunning) {
+                if (!state.value.integrate) moduleDetections.trySend(Unit)
+                else notifyUser(e.message.orEmpty())
             } catch (e: Exception) {
                 val msg = e.message.orEmpty()
                 notifyUser(
@@ -123,6 +158,7 @@ internal class IrisViewModel(app: Application) : AndroidViewModel(app) {
 
     fun command(action: String) = edit {
         if (state.value.external) throw IOException("外部服务请在所属模块中操作")
+        if (action == "start" && engine.profile().pid) throw IOException("存在内置运行记录，请先确认服务状态")
         if (action != "stop") snapshots.beforeStart()
         engine.command(action)
     }
@@ -209,6 +245,9 @@ internal class IrisViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun group(name: String) {
+        cancelDelays()
+        cancelProbe()
+        test.value = Probe()
         mutable.update { it.copy(groupName = name) }
     }
 
@@ -236,27 +275,23 @@ internal class IrisViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun delayFor(name: String) {
-        if (!state.value.online || state.value.delays[name] == -1) return
-        val id = state.value.selectedId
-        val endpoint = state.value.port
-        mutable.update { it.copy(delays = it.delays + (name to -1)) }
-        viewModelScope.launch {
-            requests.acquire()
-            try {
-                val result =
-                    withContext(Dispatchers.IO) {
-                        runCatching { engine.delay(name) }.getOrDefault(0)
-                    }
-                mutable.update {
-                    if (id == it.selectedId && endpoint == it.port && it.online)
-                        it.copy(delays = it.delays + (name to result))
-                    else it
-                }
-            } finally {
-                requests.release()
-            }
+    fun cancelDelays() {
+        latency.cancel()
+        mutable.update {
+            if (CHECKING in it.delays.values)
+                it.copy(delays = it.delays.filterValues { value -> value != CHECKING })
+            else it
         }
+    }
+
+    fun checkNodes(nodes: List<Node>) {
+        val s = state.value
+        val target = engine.active ?: return
+        if (!s.online || s.loading || s.busy || CHECKING in s.delays.values) return
+        val names = nodes.take(MAX_NODE_TESTS).map { it.name }.distinct()
+        if (names.isEmpty()) return
+        mutable.update { it.copy(delays = it.delays + names.associateWith { CHECKING }) }
+        latency.start(target, names)
     }
 
     suspend fun monitor() =

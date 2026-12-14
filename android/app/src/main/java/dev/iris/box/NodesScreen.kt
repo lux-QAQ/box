@@ -19,35 +19,42 @@ internal fun NodesScreen(s: IrisState, model: IrisViewModel, go: () -> Unit) {
     val group = s.group
     var expanded by remember { mutableStateOf(false) }
     var query by rememberSaveable(s.selectedId, group?.name) { mutableStateOf("") }
+    var byDelay by rememberSaveable { mutableStateOf(false) }
+    val checking = CHECKING in s.delays.values
+    val sort = byDelay && !checking
     val nodes =
-        remember(group, query) {
-            group?.nodes.orEmpty().filter { it.name.contains(query.trim(), true) }
+        remember(group, query, sort, if (sort) s.delays else null) {
+            visibleNodes(group, query, sort, s.delays)
         }
     LazyColumn(contentPadding = pagePadding, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (group == null) {
             item {
-                Panel {
-                    Column(
-                        Modifier.padding(24.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        FeatureMark(R.drawable.iris_hub)
-                        Text(
-                            if (s.external || s.pid) "控制接口未连接" else "选择出站节点",
-                            style = fonts.headlineSmall,
-                        )
-                        Text(
-                            if (s.external || s.pid) "请检查本机控制端口、密钥和服务状态。"
-                            else "添加订阅后就能在这里搜索和切换节点。连接后可以单独测试节点延迟。",
-                            color = colors.onSurfaceVariant,
-                        )
-                        Button(
-                            onClick = if (s.external || s.pid) model::refresh else go,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
-                        ) {
-                            Text(if (s.external || s.pid) "刷新状态" else "添加订阅")
-                        }
-                    }
+                SummaryCard(
+                    "当前策略",
+                    when {
+                        s.authRequired -> "待授权"
+                        s.online -> "无策略组"
+                        s.external || s.pid -> "未连接"
+                        s.current != null -> "待启动"
+                        else -> "暂无节点"
+                    },
+                    "0 个节点",
+                    R.drawable.iris_hub,
+                ) {
+                    Stat(R.drawable.iris_settings_ethernet, s.owner)
+                }
+            }
+            item {
+                MainAction(
+                    when {
+                        s.authRequired && !s.pid -> "填写密钥"
+                        s.external || s.pid -> "服务详情"
+                        s.current != null -> "返回概览"
+                        else -> "添加订阅"
+                    },
+                    if (s.external || s.pid) R.drawable.iris_tune else R.drawable.iris_layers,
+                ) {
+                    go()
                 }
             }
             return@LazyColumn
@@ -73,11 +80,18 @@ internal fun NodesScreen(s: IrisState, model: IrisViewModel, go: () -> Unit) {
                 }
             }
         item {
-            OutlinedTextField(
+            TextField(
                 query,
                 { query = it },
                 Modifier.fillMaxWidth(),
                 singleLine = true,
+                colors =
+                    TextFieldDefaults.colors(
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                        focusedContainerColor = colors.surfaceContainerHigh,
+                        unfocusedContainerColor = colors.surfaceContainerHigh,
+                    ),
                 placeholder = { Text("搜索节点") },
                 shape = CircleShape,
                 leadingIcon = { Glyph(R.drawable.iris_search) },
@@ -87,12 +101,42 @@ internal fun NodesScreen(s: IrisState, model: IrisViewModel, go: () -> Unit) {
                 },
             )
         }
+        if (s.online)
+            item {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(Modifier.weight(1f)) {
+                        ChoiceRow(listOf("默认", "延迟优先"), if (byDelay) 1 else 0, !checking) {
+                            byDelay = it == 1
+                        }
+                    }
+                    Button(
+                        modifier = Modifier.heightIn(min = 52.dp),
+                        onClick = {
+                            if (checking) model.cancelDelays() else model.checkNodes(nodes)
+                        },
+                        enabled = checking || (nodes.isNotEmpty() && !s.busy && !s.loading),
+                    ) {
+                        Text(
+                            when {
+                                checking -> "取消 · 剩余 " + s.delays.values.count { it == CHECKING }
+                                nodes.size > MAX_NODE_TESTS -> "测前 $MAX_NODE_TESTS 个"
+                                else -> "测速 · " + nodes.size
+                            }
+                        )
+                    }
+                }
+            }
         item { Section("${if(group.selectable) "手动选择" else "自动策略"}   ·   ${nodes.size} 个节点") }
         if (nodes.isEmpty()) item { Hint("没有找到匹配的节点") }
         items(nodes, key = { it.name }) { node ->
             val selected = node.name == group.selected
             val delay = s.delays[node.name]
             Surface(
+                modifier = Modifier.animateItem(),
                 onClick = { model.select(node) },
                 enabled = group.selectable && !s.busy,
                 color =
@@ -129,11 +173,15 @@ internal fun NodesScreen(s: IrisState, model: IrisViewModel, go: () -> Unit) {
                         )
                     }
                     if (s.online)
-                        TextButton(onClick = { model.delayFor(node.name) }, enabled = delay != -1) {
+                        TextButton(
+                            onClick = { model.checkNodes(listOf(node)) },
+                            enabled = !checking && !s.busy,
+                        ) {
                             Text(
                                 when (delay) {
                                     null -> "测速"
-                                    -1 -> "测试中"
+                                    CHECKING -> "检测中"
+                                    FAILED -> "失败"
                                     0 -> "超时"
                                     else -> "$delay ms"
                                 }

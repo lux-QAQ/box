@@ -24,6 +24,7 @@ import androidx.lifecycle.*
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 
 class IrisActivity : ComponentActivity() {
     private val model by viewModels<IrisViewModel>()
@@ -58,19 +59,33 @@ internal enum class Page(val title: String, val icon: Int) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun IrisApp(state: IrisState, model: IrisViewModel, dark: Boolean) {
+internal fun IrisApp(
+    state: IrisState,
+    model: IrisViewModel,
+    dark: Boolean,
+    traffic: StateFlow<Traffic> = model.traffic,
+) {
     var page by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(Page.Home) }
     var command by remember { mutableStateOf("") }
+    var showService by remember { mutableStateOf(false) }
+    var showController by remember { mutableStateOf(false) }
+    var moduleFound by remember { mutableStateOf(false) }
     val snack = remember { SnackbarHostState() }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val latestPage = rememberUpdatedState(page)
     LaunchedEffect(model) { model.messages.collect { snack.showSnackbar(it) } }
+    LaunchedEffect(model) { model.foundModule.collect { moduleFound = true } }
     LaunchedEffect(lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             model.refresh()
             try {
-                kotlinx.coroutines.awaitCancellation()
+                while (true) {
+                    delay(8000)
+                    model.recheck(latestPage.value == Page.Home)
+                }
             } finally {
                 model.cancelProbe()
+                model.cancelDelays()
             }
         }
     }
@@ -82,16 +97,12 @@ internal fun IrisApp(state: IrisState, model: IrisViewModel, dark: Boolean) {
                     delay(3000)
                     model.refresh()
                 }
-            } else {
-                while (true) {
-                    delay(8000)
-                    model.recheck()
-                }
             }
         }
     }
     fun navigate(target: Page) {
         if (page == Page.Speed && target != page) model.cancelProbe()
+        if (page == Page.Nodes && target != page) model.cancelDelays()
         page = target
     }
     BackHandler(page != Page.Home) { navigate(Page.Home) }
@@ -106,8 +117,6 @@ internal fun IrisApp(state: IrisState, model: IrisViewModel, dark: Boolean) {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(11.dp),
                     ) {
-                        if (page == Page.Home)
-                            Glyph(R.drawable.iris_brand, tint = Color.Unspecified, size = 42.dp)
                         Text(
                             if (page == Page.Home) "Box Iris" else page.title,
                             color = colors.onPrimaryContainer,
@@ -119,20 +128,34 @@ internal fun IrisApp(state: IrisState, model: IrisViewModel, dark: Boolean) {
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
                 actions = {
-                    if (page == Page.Home)
-                        FilledTonalIconButton(
-                            onClick = { model.theme(if (dark) 1 else 2, state.dynamic) }
+                    if (page == Page.Home || page == Page.Nodes || page == Page.Settings) {
+                        Surface(
+                            shape = CircleShape,
+                            color = colors.surfaceContainerLowest,
+                            shadowElevation = 1.dp,
+                            contentColor = colors.onSurface,
                         ) {
-                            Glyph(
-                                if (dark) R.drawable.iris_light_mode else R.drawable.iris_dark_mode,
-                                "切换主题",
-                            )
+                            Row {
+                                if (page == Page.Home)
+                                    IconButton(
+                                        onClick = { model.theme(if (dark) 1 else 2, state.dynamic) }
+                                    ) {
+                                        Glyph(
+                                            if (dark) R.drawable.iris_light_mode
+                                            else R.drawable.iris_dark_mode,
+                                            "切换主题",
+                                        )
+                                    }
+                                IconButton(
+                                    onClick = model::refresh,
+                                    enabled = !state.loading && !state.busy,
+                                ) {
+                                    Glyph(R.drawable.iris_refresh, "刷新")
+                                }
+                            }
                         }
-                    if (page == Page.Home || page == Page.Nodes)
-                        IconButton(onClick = model::refresh) {
-                            Glyph(R.drawable.iris_refresh, "刷新")
-                        }
-                    Spacer(Modifier.width(6.dp))
+                    }
+                    Spacer(Modifier.width(12.dp))
                 },
             )
         },
@@ -186,18 +209,32 @@ internal fun IrisApp(state: IrisState, model: IrisViewModel, dark: Boolean) {
                     pages.SaveableStateProvider(screen.name) {
                         when (screen) {
                             Page.Home ->
-                                HomeScreen(state, model.traffic, ::navigate) {
-                                    when {
-                                        state.external -> navigate(Page.Settings)
-                                        state.pid -> command = "stop"
-                                        state.module.running -> navigate(Page.Settings)
-                                        state.current == null -> navigate(Page.Feeds)
-                                        else -> command = "start"
+                                HomeScreen(
+                                    state,
+                                    traffic,
+                                    ::navigate,
+                                    { showService = true },
+                                    model::mode,
+                                ) {
+                                    when (state.service.action) {
+                                        ServiceAction.Add -> navigate(Page.Feeds)
+                                        ServiceAction.Speed -> navigate(Page.Speed)
+                                        ServiceAction.Start -> command = "start"
+                                        ServiceAction.Stop -> command = "stop"
+                                        ServiceAction.Access,
+                                        ServiceAction.Connect -> showController = true
+                                        ServiceAction.Inspect -> showService = true
+                                        ServiceAction.Wait -> Unit
                                     }
                                 }
                             Page.Nodes ->
                                 NodesScreen(state, model) {
-                                    navigate(if (state.current == null) Page.Feeds else Page.Home)
+                                    when {
+                                        state.authRequired && !state.pid -> showController = true
+                                        state.external || state.pid -> showService = true
+                                        state.current == null -> navigate(Page.Feeds)
+                                        else -> navigate(Page.Home)
+                                    }
                                 }
                             Page.Feeds -> SubscriptionsScreen(state, model) { navigate(Page.Nodes) }
                             Page.Speed -> SpeedScreen(state, model) { navigate(Page.Home) }
@@ -209,6 +246,30 @@ internal fun IrisApp(state: IrisState, model: IrisViewModel, dark: Boolean) {
             }
         }
     }
+    if (moduleFound)
+        Confirm(
+            "Box 模块已在运行",
+            "已取消启动内置服务。开启模块联动后，应用会通过 Root 读取模块进程、端口和设置，并在前台核对状态。不会自动修改配置。",
+            "开启联动",
+            { moduleFound = false },
+        ) {
+            model.integrate(true)
+        }
+    if (showService)
+        ServiceSheet(
+            state,
+            model,
+            { showService = false },
+            {
+                showService = false
+                showController = true
+            },
+        ) {
+            showService = false
+            command = it
+        }
+    if (showController)
+        ControllerDialog(if (state.external) state.port else 9090, model) { showController = false }
     if (command.isNotEmpty()) {
         val label =
             when (command) {

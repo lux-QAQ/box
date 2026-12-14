@@ -15,8 +15,8 @@ android {
         applicationId 'dev.iris.box'
         minSdk 29
         targetSdk 36
-        versionCode 5
-        versionName '1.2.0'
+        versionCode 6
+        versionName '1.3.0'
         buildConfigField 'String', 'MIHOMO', '"' + core.tag + '"'
         buildConfigField 'String', 'MIHOMO_SHA256', '"' + core.android_sha256 + '"'
         buildConfigField 'String', 'IRISCTL_SHA256', '"' + (ctl.isFile() ? sha256(ctl) : '') + '"'

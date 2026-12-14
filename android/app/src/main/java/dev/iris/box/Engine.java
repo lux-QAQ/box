@@ -207,6 +207,14 @@ final class Engine {
     }
   }
 
+  static boolean sameEndpoint(Endpoint a, Endpoint b) {
+    return a != null
+        && b != null
+        && a.external == b.external
+        && a.port == b.port
+        && a.key.equals(b.key);
+  }
+
   volatile Endpoint active;
 
   HttpURLConnection api(Endpoint target, String path, int timeout) throws IOException {
@@ -242,6 +250,7 @@ final class Engine {
       }
       int code = c.getResponseCode();
       if (code == 401 || code == 403) throw new java.net.ProtocolException("请检查控制接口密钥");
+      if (code == 504 && path.contains("/delay?")) throw new SocketTimeoutException();
       if (code < 200 || code >= 300) throw new IOException("控制接口返回 " + code);
       if (code == 204 || put != null) return new JSONObject();
       try (InputStream i = c.getInputStream()) {
@@ -299,8 +308,9 @@ final class Engine {
       prefs.edit().putString(profile().id + ".node", name).apply();
   }
 
-  int delay(String name) throws Exception {
+  int delay(Endpoint endpoint, String name) throws Exception {
     return json(
+            endpoint,
             "proxies/"
                 + Uri.encode(name)
                 + "/delay?timeout=8000&url="

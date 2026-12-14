@@ -11,7 +11,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.DialogProperties
@@ -28,46 +27,55 @@ internal fun SubscriptionsScreen(s: IrisState, model: IrisViewModel, nodes: () -
             uri?.let(model::importFile)
         }
     LazyColumn(contentPadding = pagePadding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        if (s.external) item { Hint("正在管理外部服务。这里的订阅仅供 Box Iris 内置服务使用，不会改写模块的节点。") }
+        if (s.external) item { Hint("此处订阅仅用于内置服务。") }
         item {
-            Panel {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    FeatureMark(R.drawable.iris_layers)
-                    Text("导入订阅", style = fonts.titleLarge, fontWeight = FontWeight.SemiBold)
+            val current = s.current
+            SummaryCard(
+                "内置订阅",
+                "${s.subscriptions.size} 份",
+                "${current?.size?:0} 个节点",
+                R.drawable.iris_hub,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    Glyph(R.drawable.iris_layers, size = 19.dp)
                     Text(
-                        "支持含 proxies 节点列表的 Clash Meta YAML，最大 8 MB。",
+                        current?.name ?: "未选择",
                         style = fonts.bodyMedium,
-                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(
-                            onClick = { add = true },
-                            Modifier.weight(1f).heightIn(min = 48.dp),
-                            enabled = !s.locked,
-                        ) {
-                            Glyph(R.drawable.iris_language, size = 18.dp)
-                            Spacer(Modifier.width(6.dp))
-                            Text("添加链接")
-                        }
-                        FilledTonalButton(
-                            onClick = {
-                                runCatching { picker.launch(arrayOf("*/*")) }
-                                    .onFailure { model.notifyUser("未找到文件选择器") }
-                            },
-                            Modifier.weight(1f).heightIn(min = 48.dp),
-                            enabled = !s.locked,
-                        ) {
-                            Glyph(R.drawable.iris_folder, size = 18.dp)
-                            Spacer(Modifier.width(6.dp))
-                            Text("本地文件")
-                        }
-                    }
+                }
+            }
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = { add = true },
+                    Modifier.weight(1f).heightIn(min = 48.dp),
+                    enabled = !s.locked,
+                ) {
+                    Glyph(R.drawable.iris_language, size = 18.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text("添加链接")
+                }
+                FilledTonalButton(
+                    onClick = {
+                        runCatching { picker.launch(arrayOf("*/*")) }
+                            .onFailure { model.notifyUser("未找到文件选择器") }
+                    },
+                    Modifier.weight(1f).heightIn(min = 48.dp),
+                    enabled = !s.locked,
+                ) {
+                    Glyph(R.drawable.iris_folder, size = 18.dp)
+                    Spacer(Modifier.width(6.dp))
+                    Text("本地文件")
                 }
             }
         }
         if (s.pid) item { Hint("修改订阅前请先停止代理。") }
-        item { Section("我的订阅   ·   ${s.subscriptions.size}") }
-        if (s.subscriptions.isEmpty()) item { Hint("导入后即可前往节点页选择出站节点。") }
         items(s.subscriptions, key = { it.id }) { sub ->
             val active = sub.id == s.selectedId
             Panel {
@@ -84,8 +92,8 @@ internal fun SubscriptionsScreen(s: IrisState, model: IrisViewModel, nodes: () -
             }
         }
         if (s.current != null && !s.external)
-            item { OutlinedButton(nodes, Modifier.fillMaxWidth()) { Text("查看节点") } }
-        item { Hint("仅保留节点和相关 DNS 别名。局域网直连，其余流量经所选节点转发。原订阅及链接保存在应用私有目录。") }
+            item { FilledTonalButton(nodes, Modifier.fillMaxWidth()) { Text("查看节点") } }
+        item { Hint("仅导入节点和 DNS 别名。链接与文件保存在本机。") }
     }
     if (add) AddDialog(model) { add = false }
     manage?.let { ManageDialog(it, model) { manage = null } }
@@ -113,7 +121,7 @@ private fun AddDialog(model: IrisViewModel, close: () -> Unit) {
                     label = { Text("HTTPS 链接") },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
-                    supportingText = { Text("链接保存在本机，用于手动更新") },
+                    supportingText = { Text("Clash YAML · 最大 8 MB") },
                 )
             }
         },

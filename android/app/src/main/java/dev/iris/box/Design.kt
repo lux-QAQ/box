@@ -1,19 +1,24 @@
 package dev.iris.box
 
 import android.os.Build
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -29,7 +34,7 @@ internal val pagePadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp,
 internal fun IrisTheme(
     dark: Boolean,
     dynamic: Boolean = false,
-    palette: Int = 0,
+    palette: Int = defaultPalette,
     content: @Composable () -> Unit,
 ) {
     val scheme =
@@ -53,6 +58,11 @@ internal fun IrisTheme(
             surfaceContainerLowest = blend(scheme.surfaceContainerLowest),
             surfaceContainer = blend(scheme.surfaceContainer),
             surfaceContainerLow = blend(scheme.surfaceContainerLow),
+            secondaryContainer = blend(scheme.secondaryContainer),
+            onSecondaryContainer = blend(scheme.onSecondaryContainer),
+            surfaceContainerHigh = blend(scheme.surfaceContainerHigh),
+            surfaceContainerHighest = blend(scheme.surfaceContainerHighest),
+            tertiary = blend(scheme.tertiary),
             tertiaryContainer = blend(scheme.tertiaryContainer),
         )
     MaterialTheme(
@@ -89,40 +99,122 @@ internal fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnSco
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun FeatureMark(icon: Int) {
-    Box(
+internal fun SummaryCard(
+    label: String,
+    value: String,
+    tag: String,
+    icon: Int,
+    onTag: (() -> Unit)? = null,
+    footer: @Composable () -> Unit,
+) {
+    val ink = colors.onPrimaryContainer
+    val wash = colors.primary
+    val mint = lerp(colors.primaryContainer, colors.surface, .24f)
+    val sage = lerp(colors.secondaryContainer, colors.surfaceContainerHigh, .63f)
+    Column(
         Modifier.fillMaxWidth()
-            .height(98.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .background(
-                Brush.horizontalGradient(listOf(colors.primaryContainer, colors.tertiaryContainer))
-            )
+            .clip(RoundedCornerShape(46.dp))
+            .drawWithCache {
+                val gradient =
+                    Brush.linearGradient(
+                        listOf(mint, sage),
+                        end = Offset(size.width, size.height * .66f),
+                    )
+                val radius = size.width.coerceAtMost(400.dp.toPx()) * .168f
+                onDrawBehind {
+                    drawRect(gradient)
+                    drawCircle(
+                        wash.copy(.066f),
+                        radius,
+                        Offset(size.width - radius * .58f, radius * .38f),
+                    )
+                    drawCircle(
+                        wash.copy(.038f),
+                        radius * .91f,
+                        Offset(size.width + radius * .13f, radius * 1.45f),
+                    )
+                }
+            }
+            .padding(horizontal = 24.dp, vertical = 23.dp),
+        verticalArrangement = Arrangement.spacedBy(22.dp),
     ) {
-        RouteArt(Modifier.matchParentSize(), .6f)
-        Box(
-            Modifier.align(Alignment.CenterStart)
-                .padding(start = 20.dp)
-                .size(58.dp)
-                .background(colors.surface, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Glyph(icon, tint = colors.primary, size = 30.dp)
+        CompositionLocalProvider(LocalContentColor provides ink) {
+            FlowRow(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Column(Modifier.align(Alignment.CenterVertically)) {
+                    Text(label, style = fonts.bodyMedium)
+                    AnimatedContent(value, label = "summary") {
+                        Text(
+                            it,
+                            style = fonts.displaySmall,
+                            fontWeight = FontWeight.Medium,
+                            letterSpacing = (-1).sp,
+                        )
+                    }
+                }
+                val action =
+                    if (onTag == null) Modifier
+                    else
+                        Modifier.clickable(
+                            role = Role.Button,
+                            onClickLabel = "服务详情",
+                            onClick = onTag,
+                        )
+                Box(
+                    Modifier.align(Alignment.CenterVertically)
+                        .clip(CircleShape)
+                        .then(action)
+                        .heightIn(min = 48.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(
+                        Modifier.background(colors.surface.copy(.74f), CircleShape)
+                            .padding(horizontal = 13.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Glyph(icon, size = 18.dp)
+                        Text(tag, style = fonts.labelLarge)
+                    }
+                }
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(22.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                footer()
+            }
         }
     }
 }
 
 @Composable
-internal fun Badge(icon: Int, prominent: Boolean = false) {
-    Box(
-        Modifier.size(40.dp)
-            .background(
-                if (prominent) colors.primaryContainer else colors.surfaceContainer,
-                CircleShape,
-            ),
-        contentAlignment = Alignment.Center,
+internal fun Stat(icon: Int, value: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        Glyph(icon, tint = colors.primary, size = 22.dp)
+        Glyph(icon, size = 19.dp)
+        Text(value, style = fonts.bodyMedium)
+    }
+}
+
+@Composable
+internal fun MainAction(label: String, icon: Int, enabled: Boolean = true, click: () -> Unit) {
+    Button(
+        onClick = click,
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
+        elevation = ButtonDefaults.buttonElevation(defaultElevation = 1.dp, pressedElevation = 0.dp),
+    ) {
+        Glyph(icon, size = 21.dp)
+        Spacer(Modifier.width(9.dp))
+        Text(label, style = fonts.titleMedium)
     }
 }
 
@@ -140,7 +232,7 @@ internal fun OptionRow(
         horizontalArrangement = Arrangement.spacedBy(13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Badge(icon)
+        Glyph(icon, tint = colors.primary)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(
                 label,
@@ -204,4 +296,69 @@ internal fun Confirm(
             }
         },
     )
+}
+
+@Composable
+internal fun ModeChoice(s: IrisState, choose: (Boolean) -> Unit) {
+    val tun = s.mode == "tun"
+    ChoiceRow(
+        listOf("TProxy", "TUN"),
+        if (tun) 1 else 0,
+        !s.locked && !s.external && !s.module.running,
+    ) {
+        if ((it == 1) != tun) choose(it == 1)
+    }
+}
+
+@Composable
+internal fun ChoiceRow(
+    options: List<String>,
+    selected: Int,
+    enabled: Boolean,
+    change: (Int) -> Unit,
+) {
+    BoxWithConstraints(
+        Modifier.fillMaxWidth()
+            .alpha(if (enabled) 1f else .7f)
+            .clip(CircleShape)
+            .background(colors.surfaceContainerHigh)
+            .padding(4.dp)
+    ) {
+        val width = maxWidth / options.size
+        val left by
+            animateDpAsState(
+                width * selected,
+                spring(dampingRatio = .85f, stiffness = 460f),
+                label = "selection",
+            )
+        Box(
+            Modifier.offset(x = left)
+                .width(width)
+                .height(44.dp)
+                .background(colors.surfaceContainerLowest, CircleShape)
+        )
+        Row(Modifier.fillMaxWidth().selectableGroup()) {
+            options.forEachIndexed { index, label ->
+                Box(
+                    Modifier.weight(1f)
+                        .height(44.dp)
+                        .clip(CircleShape)
+                        .selectable(
+                            selected = index == selected,
+                            enabled = enabled,
+                            role = Role.RadioButton,
+                            onClick = { change(index) },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        label,
+                        color = if (index == selected) colors.primary else colors.onSurfaceVariant,
+                        style = fonts.labelLarge,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
 }
