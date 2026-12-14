@@ -14,3 +14,6 @@ local.properties
 *.iml
 /runtime/.cargo/
 app/src/main/assets/runtime/
+
+*.pw
+*.age

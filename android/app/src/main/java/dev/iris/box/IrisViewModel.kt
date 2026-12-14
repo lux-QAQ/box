@@ -34,16 +34,47 @@ internal class IrisViewModel(app: Application) : AndroidViewModel(app) {
 
     private val snapshots = SnapshotReader(engine)
 
+    // Check liveness off the main thread. Do not parse large subscriptions on every tick.
+    private var lastRootCheck = 0L
+
+    suspend fun recheck() {
+        val s = state.value
+        if (s.loading || s.busy || refreshJob?.isActive == true) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        val rootDue = s.integrate && !s.module.failed && now - lastRootCheck >= 45000
+        if (rootDue) lastRootCheck = now
+        val changed =
+            withContext(Dispatchers.IO) {
+                val target = engine.active ?: return@withContext true
+                if (rootDue && ModuleBridge.read() != s.module) return@withContext true
+                val probe = if (!s.pid && !s.external) Engine.Endpoint(9090, "", true) else target
+                try {
+                    val available =
+                        engine.json(probe, "version", null).optString("version").isNotBlank()
+                    available != s.online || s.authRequired
+                } catch (_: java.net.ProtocolException) {
+                    !s.authRequired
+                } catch (_: Exception) {
+                    s.online || s.authRequired || (s.external && !s.explicit && !s.managedModule)
+                }
+            }
+        if (changed && state.value == s) refresh()
+    }
+
     fun refresh() {
         if (state.value.busy) return
         refreshJob?.cancel()
         refreshJob =
             viewModelScope.launch {
                 try {
-                    val next = withContext(Dispatchers.IO) { snapshots.load(state.value) }
+                    val snapshot = withContext(Dispatchers.IO) { snapshots.load(state.value) }
+                    val next = snapshot.state
+                    if (next.integrate) lastRootCheck = android.os.SystemClock.elapsedRealtime()
+                    engine.active = snapshot.endpoint
                     if (
                         next.selectedId != state.value.selectedId ||
                             next.online != state.value.online ||
+                            next.port != state.value.port ||
                             next.external != state.value.external
                     ) {
                         cancelProbe()
@@ -53,6 +84,7 @@ internal class IrisViewModel(app: Application) : AndroidViewModel(app) {
                     mutable.value =
                         next.copy(
                             theme = state.value.theme,
+                            palette = prefs.getInt("palette", 0),
                             groupName = state.value.groupName,
                             dynamic = prefs.getBoolean("dynamic", false),
                         )
@@ -89,7 +121,32 @@ internal class IrisViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun command(action: String) = edit { engine.command(action) }
+    fun command(action: String) = edit {
+        if (state.value.external) throw IOException("外部服务请在所属模块中操作")
+        if (action != "stop") snapshots.beforeStart()
+        engine.command(action)
+    }
+
+    fun core(option: CoreChoice, value: String) = edit {
+        require(value in option.values)
+        prefs.edit().putString("core." + option.key, value).commit()
+        if (state.value.pid) "已保存，重启内置服务后生效" else "已保存"
+    }
+
+    fun integrate(enable: Boolean) = edit {
+        prefs.edit().putBoolean("integrate", enable).commit()
+        if (enable) "已开启模块识别" else "已关闭 Root 读取"
+    }
+
+    fun changeModule(option: ModuleOption, old: String, value: String) = edit {
+        check(state.value.integrate && state.value.module.installed)
+        ModuleBridge.change(option, old, value)
+    }
+
+    fun palette(index: Int) {
+        prefs.edit().putInt("palette", index).putBoolean("dynamic", false).apply()
+        mutable.update { it.copy(palette = index, dynamic = false) }
+    }
 
     fun add(url: String, name: String) = edit {
         engine.download("", name.trim().ifEmpty { "网络订阅" }, url.trim())
@@ -182,6 +239,7 @@ internal class IrisViewModel(app: Application) : AndroidViewModel(app) {
     fun delayFor(name: String) {
         if (!state.value.online || state.value.delays[name] == -1) return
         val id = state.value.selectedId
+        val endpoint = state.value.port
         mutable.update { it.copy(delays = it.delays + (name to -1)) }
         viewModelScope.launch {
             requests.acquire()
@@ -191,7 +249,9 @@ internal class IrisViewModel(app: Application) : AndroidViewModel(app) {
                         runCatching { engine.delay(name) }.getOrDefault(0)
                     }
                 mutable.update {
-                    if (id == it.selectedId) it.copy(delays = it.delays + (name to result)) else it
+                    if (id == it.selectedId && endpoint == it.port && it.online)
+                        it.copy(delays = it.delays + (name to result))
+                    else it
                 }
             } finally {
                 requests.release()

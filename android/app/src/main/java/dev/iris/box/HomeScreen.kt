@@ -1,5 +1,7 @@
 package dev.iris.box
 
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -10,7 +12,6 @@ import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -28,15 +29,42 @@ internal fun HomeScreen(
     LazyColumn(contentPadding = pagePadding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { ConnectionPanel(s, power) }
         item {
+            val node = s.group?.selected
+            val hasNodes = s.group != null
+            val setup = s.external || s.pid
             Panel {
-                val node = s.group?.selected.orEmpty()
-                val hasNodes = s.group != null
                 OptionRow(
                     if (hasNodes) R.drawable.iris_public else R.drawable.iris_layers,
-                    if (hasNodes) node.ifBlank { "选择节点" } else "添加订阅",
-                    if (hasNodes) "${s.current?.name ?: "本机接口"}  ·  ${s.group?.nodes?.size} 个节点"
-                    else "通过链接或 YAML 文件导入",
-                    { navigate(if (hasNodes) Page.Nodes else Page.Feeds) },
+                    node?.ifBlank { "选择节点" } ?: if (setup) "检查控制接口" else "添加订阅",
+                    when {
+                        hasNodes ->
+                            (if (s.external) s.group?.name else s.current?.name).orEmpty() +
+                                "  ·  ${s.group?.nodes?.size} 个节点"
+                        setup -> if (s.authRequired) "需要输入控制密钥" else "127.0.0.1:${s.port}"
+                        else -> "通过链接或 YAML 文件导入"
+                    },
+                    {
+                        navigate(
+                            if (hasNodes) Page.Nodes else if (setup) Page.Settings else Page.Feeds
+                        )
+                    },
+                )
+                HorizontalDivider(
+                    Modifier.padding(start = 68.dp, end = 18.dp),
+                    color = colors.surfaceContainerHigh,
+                )
+                OptionRow(
+                    R.drawable.iris_settings_ethernet,
+                    if (s.external) s.owner else "Box 模块",
+                    when {
+                        s.managedModule -> "${s.module.core}   ·   PID ${s.module.pid}"
+                        s.external -> "127.0.0.1:${s.port}   ·   外部管理"
+                        s.module.running -> "另一个内核正在运行"
+                        s.module.installed -> "未运行   ·   查看模块配置"
+                        s.integrate -> if (s.module.failed) "请检查 Root 授权" else "未检测到模块"
+                        else -> "自动发现 · 配置模块联动"
+                    },
+                    { navigate(Page.Settings) },
                 )
             }
         }
@@ -76,157 +104,147 @@ private fun Shortcut(modifier: Modifier, icon: Int, label: String, onClick: () -
 
 @Composable
 private fun ConnectionPanel(s: IrisState, power: () -> Unit) {
-    val status =
-        when {
-            s.busy -> "处理中"
-            s.online -> "已连接"
-            s.pid -> "待确认"
-            else -> "未连接"
-        }
+    val primary = colors.primary
+    val ink = colors.onPrimaryContainer
+    val active by animateFloatAsState(if (s.running) 1f else 0f, tween(460), label = "online")
     val action =
         when {
-            s.external -> "管理本机接口"
-            s.pid -> "轻触可停止代理"
-            s.current == null -> "从添加订阅开始"
-            else -> "轻触电源开始连接"
+            s.loading -> "正在同步服务状态"
+            s.authRequired -> "点按配置控制密钥"
+            s.managedModule && !s.online -> "进程正常 · 接口离线"
+            s.external -> "由外部服务管理"
+            s.pid -> if (s.online) "点按电源停止服务" else "控制接口未响应"
+            s.current == null -> "添加订阅开始使用"
+            else -> "点按电源启动代理"
         }
-    val mint = Color(0xffB2F5D8)
     Box(
         Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(32.dp))
+            .clip(RoundedCornerShape(36.dp))
             .background(
                 Brush.linearGradient(
                     listOf(
-                        Color(0xff102E2C),
-                        if (s.online) Color(0xff006854) else Color(0xff155149),
+                        colors.primaryContainer,
+                        lerp(
+                            colors.surfaceContainerLow,
+                            colors.tertiaryContainer,
+                            .55f + active * .45f,
+                        ),
                     )
                 )
             )
     ) {
-        Contours(Modifier.matchParentSize())
-        Column(Modifier.padding(24.dp)) {
+        RouteArt(Modifier.matchParentSize(), active)
+        Column(
+            Modifier.padding(horizontal = 22.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 Box(
-                    Modifier.size(8.dp)
-                        .background(if (s.online) mint else Color(0xffFFD599), CircleShape)
+                    Modifier.size(9.dp)
+                        .background(
+                            if (s.running) colors.tertiary else primary.copy(.55f),
+                            CircleShape,
+                        )
                 )
-                Text(
-                    "Mihomo   ·   ${s.modeLabel}",
-                    style = fonts.labelLarge,
-                    color = Color(0xffE0F5EB),
-                )
+                Text("${s.owner}   ·   ${s.modeLabel}", color = ink, style = fonts.labelLarge)
                 if (s.activeFast && !s.external)
                     Text(
                         "R2",
-                        Modifier.background(Color.White.copy(alpha = .12f), CircleShape)
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                        style = fonts.labelSmall,
-                        color = mint,
+                        Modifier.background(colors.surface.copy(.72f), CircleShape)
+                            .padding(horizontal = 9.dp, vertical = 3.dp),
+                        color = primary,
+                        style = fonts.labelMedium,
                     )
             }
-            Spacer(Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        status,
-                        fontSize = 34.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(action, style = fonts.bodyMedium, color = Color(0xffCCDED9))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AnimatedContent(s.status, label = "status") { status ->
+                        Text(
+                            status,
+                            fontSize = 35.sp,
+                            lineHeight = 42.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = ink,
+                        )
+                    }
+                    Text(action, style = fonts.bodyMedium, color = ink)
                 }
                 Box(
-                    Modifier.size(104.dp)
-                        .border(1.dp, mint.copy(.24f), CircleShape)
-                        .padding(8.dp)
-                        .background(mint.copy(.14f), CircleShape),
+                    Modifier.size(92.dp).background(colors.surface.copy(.60f), CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
-                    FilledIconButton(
-                        onClick = power,
-                        enabled = !s.busy && !s.loading,
-                        modifier = Modifier.size(72.dp),
-                        colors =
-                            IconButtonDefaults.filledIconButtonColors(
-                                containerColor = if (s.online) Color.White else mint,
-                                contentColor = Color(0xff0C463B),
-                                disabledContainerColor = mint.copy(.7f),
-                            ),
-                    ) {
-                        if (s.busy)
-                            CircularProgressIndicator(
-                                Modifier.size(28.dp),
-                                color = Color(0xff0C463B),
-                            )
+                    FilledIconButton(power, Modifier.size(72.dp), enabled = !s.busy && !s.loading) {
+                        if (s.busy || s.loading)
+                            CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
                         else
-                            Glyph(
-                                if (s.external) R.drawable.iris_settings
-                                else R.drawable.iris_power_settings_new,
-                                action,
-                                size = 36.dp,
-                            )
+                            Crossfade(s.external, label = "control") { external ->
+                                Glyph(
+                                    if (external) R.drawable.iris_tune
+                                    else R.drawable.iris_power_settings_new,
+                                    action,
+                                    size = 34.dp,
+                                )
+                            }
                     }
                 }
             }
-            Spacer(Modifier.height(22.dp))
         }
     }
 }
 
-// Cache the decorative paths until the size changes. No frame callbacks while idle.
 @Composable
-private fun Contours(modifier: Modifier) {
-    Spacer(
-        modifier.drawWithCache {
-            val w = size.width
-            val h = size.height
-            val lines =
-                (0..19).map { i ->
-                    val p = i / 19f
-                    Path().apply {
-                        moveTo(-8f, h * (.84f + .22f * p))
-                        cubicTo(
-                            w * .22f,
-                            h * (.75f + .33f * p),
-                            w * .42f,
-                            h * (1.19f - .14f * p),
-                            w * .64f,
-                            h * (.92f - .08f * p),
-                        )
-                        cubicTo(
-                            w * .84f,
-                            h * (.68f + .13f * p),
-                            w * .95f,
-                            h * (.83f + .29f * p),
-                            w * 1.12f,
-                            h * (.3f + .7f * p),
-                        )
-                    }
-                }
-            onDrawBehind {
-                drawCircle(
-                    Brush.radialGradient(
-                        listOf(Color(0x263AE1AD), Color.Transparent),
-                        center = Offset(.91f * w, .25f * h),
-                        radius = w * .54f,
-                    ),
-                    radius = w * .55f,
-                    center = Offset(.91f * w, .25f * h),
-                )
-                lines.forEachIndexed { i, path ->
-                    drawPath(
-                        path,
-                        Color(0xff8FEAC6).copy(alpha = .32f - .012f * i),
-                        style = Stroke(.75.dp.toPx()),
-                    )
-                }
+internal fun RouteArt(modifier: Modifier, active: Float) {
+    val main = colors.primary
+    val accent = colors.tertiary
+    val dot = colors.surface
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        fun pt(x: Float, y: Float) = Offset(x * w, y * h)
+        fun route(tint: Color, path: List<Offset>) {
+            drawPoints(
+                path,
+                PointMode.Polygon,
+                tint.copy(.20f + .18f * active),
+                strokeWidth = 2.5.dp.toPx(),
+                cap = StrokeCap.Round,
+            )
+            path.drop(1).dropLast(1).forEachIndexed { i, p ->
+                val r = if (i % 3 == 0) 4.dp.toPx() else 2.6.dp.toPx()
+                drawCircle(tint.copy(.42f + .2f * active), r + 1.5.dp.toPx(), p)
+                drawCircle(dot, r, p)
             }
         }
-    )
+        route(
+            main,
+            listOf(
+                pt(.43f, -.1f),
+                pt(.53f, .1f),
+                pt(.66f, .1f),
+                pt(.715f, .21f),
+                pt(.715f, .46f),
+                pt(.82f, .67f),
+                pt(.96f, .67f),
+                pt(1.1f, .94f),
+            ),
+        )
+        route(
+            accent,
+            listOf(
+                pt(.51f, 1.1f),
+                pt(.61f, .9f),
+                pt(.61f, .68f),
+                pt(.78f, .34f),
+                pt(.88f, .34f),
+                pt(1.1f, -.1f),
+            ),
+        )
+        route(accent, listOf(pt(.85f, -.1f), pt(.85f, .1f), pt(.95f, .30f), pt(1.1f, .30f)))
+        route(main, listOf(pt(.7f, 1.1f), pt(.77f, .96f), pt(.88f, .96f), pt(1.1f, .52f)))
+    }
 }
 
 private fun rate(value: Long?): String =
@@ -242,7 +260,7 @@ private fun TrafficPanel(flow: StateFlow<Traffic>, online: Boolean) {
     val data by flow.collectAsStateWithLifecycle()
     val down = if (online) data.down else emptyList()
     val up = if (online) data.up else emptyList()
-    val blue = if (colors.background.luminance() > .5f) Color(0xff436CB8) else Color(0xffA2BEFF)
+    val blue = colors.tertiary
     Panel {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {

@@ -145,7 +145,8 @@ final class Engine {
               prefs.getString("token", ""),
               p.low,
               p.tcp,
-              prefs.getString(p.id + ".node", ""));
+              prefs.getString(p.id + ".node", ""),
+              prefs.getAll());
       write(manifest, yaml.getBytes(StandardCharsets.UTF_8));
       if (!new File(home, "run/state").isDirectory() && !new File(home, "run/state").mkdirs())
         throw new IOException("无法创建运行目录");
@@ -194,8 +195,23 @@ final class Engine {
     return out.toByteArray();
   }
 
-  HttpURLConnection api(String path, int timeout) throws Exception {
-    int port = prefs.getInt("port", 19090);
+  static final class Endpoint {
+    final int port;
+    final String key;
+    final boolean external;
+
+    Endpoint(int port, String key, boolean external) {
+      this.port = port;
+      this.key = key;
+      this.external = external;
+    }
+  }
+
+  volatile Endpoint active;
+
+  HttpURLConnection api(Endpoint target, String path, int timeout) throws IOException {
+    if (target == null) throw new IOException("控制接口未连接");
+    int port = target.port;
     HttpURLConnection c =
         (HttpURLConnection)
             new URL("http", "127.0.0.1", port, "/" + path).openConnection(Proxy.NO_PROXY);
@@ -203,16 +219,18 @@ final class Engine {
     c.setReadTimeout(timeout);
     c.setUseCaches(false);
     c.setInstanceFollowRedirects(false);
-    String key =
-        prefs.getBoolean("explicit", false)
-            ? prefs.getString("secret", "")
-            : prefs.getString("token", "");
+    String key = target.key;
     if (!key.isEmpty()) c.setRequestProperty("Authorization", "Bearer " + key);
     return c;
   }
 
   JSONObject json(String path, String put) throws Exception {
-    HttpURLConnection c = api(path, path.contains("/delay?") ? 9500 : 3000);
+    return json(active, path, put);
+  }
+
+  JSONObject json(Endpoint endpoint, String path, String put) throws Exception {
+    HttpURLConnection c =
+        api(endpoint, path, path.equals("version") ? 700 : path.contains("/delay?") ? 9500 : 3000);
     try {
       if (put != null) {
         c.setRequestMethod("PUT");
@@ -223,7 +241,7 @@ final class Engine {
         }
       }
       int code = c.getResponseCode();
-      if (code == 401 || code == 403) throw new IOException("请检查控制接口密钥");
+      if (code == 401 || code == 403) throw new java.net.ProtocolException("请检查控制接口密钥");
       if (code < 200 || code >= 300) throw new IOException("控制接口返回 " + code);
       if (code == 204 || put != null) return new JSONObject();
       try (InputStream i = c.getInputStream()) {
@@ -270,13 +288,14 @@ final class Engine {
     return new Groups(new JSONObject().put("proxies", nodes));
   }
 
-  Groups groups() throws Exception {
-    return new Groups(json("proxies", null));
+  Groups groups(Endpoint target) throws Exception {
+    return new Groups(json(target, "proxies", null));
   }
 
   void select(String group, String name) throws Exception {
-    json("proxies/" + Uri.encode(group), new JSONObject().put("name", name).toString());
-    if (Profiles.GROUP.equals(group) && !prefs.getBoolean("explicit", false))
+    Endpoint target = active;
+    json(target, "proxies/" + Uri.encode(group), new JSONObject().put("name", name).toString());
+    if (Profiles.GROUP.equals(group) && !target.external)
       prefs.edit().putString(profile().id + ".node", name).apply();
   }
 
@@ -295,7 +314,7 @@ final class Engine {
   }
 
   void monitor(Listener listener) throws Exception {
-    HttpURLConnection c = api("traffic", 4500);
+    HttpURLConnection c = api(active, "traffic", 4500);
     try (BufferedReader in =
         new BufferedReader(new InputStreamReader(c.getInputStream(), StandardCharsets.UTF_8))) {
       String line;

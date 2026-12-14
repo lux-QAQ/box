@@ -1,5 +1,6 @@
 package dev.iris.box
 
+import androidx.compose.animation.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -28,11 +29,14 @@ internal fun SpeedScreen(s: IrisState, model: IrisViewModel, home: () -> Unit) {
                         Text("Cloudflare", color = colors.primary, style = fonts.labelLarge)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            probe.median,
-                            style = fonts.displayMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                        AnimatedContent(probe.median, label = "median") { value ->
+                            Text(
+                                value,
+                                style = fonts.displayMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.primary,
+                            )
+                        }
                         Text("  ms", style = fonts.titleMedium, color = colors.onSurfaceVariant)
                     }
                     Text(
@@ -44,7 +48,7 @@ internal fun SpeedScreen(s: IrisState, model: IrisViewModel, home: () -> Unit) {
                         listOf(probe.samples.map { it.toLong() }),
                         listOf(colors.primary),
                         20,
-                        if (probe.running) "正在预热连接" else "等待采样",
+                        if (probe.running) "正在预热连接" else "等待采样 · 20 次",
                     )
                     if (probe.running)
                         LinearProgressIndicator(

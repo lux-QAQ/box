@@ -1,4 +1,4 @@
-# Box Iris 1.1.2
+# Box Iris 1.2.0
 
 面向 Android 10 及以上 ARM64 设备的独立应用，包名为 `dev.iris.box`。使用 Kotlin、Jetpack Compose Material 3 和内置 Mihomo v1.19.35。透明代理需要 Root 和系统内核支持。允许与 BoxProxy 同机安装，请勿同时开启两个透明代理。
 
@@ -6,12 +6,22 @@
 
 1.1.2 针对 1.1.1 在部分安装器出现的 `Failed to extract native libraries, res=-18` 调整了打包方式。包名和发布签名沿用旧版。已有旧版时，先停止服务再覆盖安装，保留订阅和设置。首次启动内置代理需要额外约 65 MB 可用空间，用于在私有目录中准备 Mihomo 和控制器。仅打开界面不会写入这两个文件。
 
-## 首次使用
+## 模块已经开机自启
+
+直接打开 Box Iris。默认探测 127.0.0.1:9090，无需重新导入订阅。自动探测不发送控制密钥。首页显示「本机 Mihomo」时，可查看流量、切换节点和测速。仅凭端口无法判断是哪个应用启动了内核。
+
+1. 在「设置 → Box 模块联动」确认 Root 授权。适配本仓库的 `/data/adb/box` 目录。应用比对 box.pid 与进程实际可执行文件，读取 Mihomo 启动时指定的 YAML 控制端口和模块配置。不会把模块的密钥或订阅复制到 APK。
+2. 「运行中」表示已验证模块进程，但控制接口尚不可用。「已连接」表示能获取代理组。需要密钥时，在「设置 → 自动发现」填写端口和密钥。手动指定的接口优先于自动探测，恢复自动发现会清除手动密钥。
+3. 联动设置从 settings.ini 读取开机自启、转发、协议、DNS 和网络切换等 16 项配置。缺少或使用表达式赋值的开关会隐藏。修改只替换对应的单个字面量，校验写入前的旧值并原子替换文件。有运行快照时会标注与保存值不同的项。请在模块端重启以应用转发设置。
+4. 外部服务的启停由原模块管理。APK 不会调用模块中按名称批量停止进程的命令。内置服务启动前会用 Root 复查模块进程，避免重复启动。关闭联动后，前台仍可探测默认端口。首次使用内置代理时如果检测到已有模块，请先打开联动确认状态。
+5. 只在前台检查接口和采集流量。进入前台、手动刷新或连接中断时重新同步。非 Mihomo 模块只能识别进程和部分设置，节点和测速需要兼容 Mihomo 的控制接口。
+
+## 首次使用内置服务
 
 1. 停止其他代理、VPN 及自动重启代理的模块。首次测试请保留原应用和原订阅备份。
 2. 在「订阅」导入 HTTPS 链接或本地 Clash Meta YAML。应用仅支持含内联 `proxies` 的订阅，最大 8 MiB、4096 个节点。HTTPS 订阅使用 ClashMeta 请求头，不自动跟随重定向。
 3. 在「节点」搜索并选择需要的节点，例如「台湾 09」。未启动时也可以选择。
-4. 在「设置」选择 TProxy 或 TUN。默认启用 R2，默认关闭 TCP 对照。回到概览，点电源并确认 Root 授权。
+4. 在「设置」选择 TProxy 或 TUN。默认启用 R2，默认关闭 TCP 对照。「内核覆写」可以调整 TCP 并发、统一延迟、日志级别和 TUN 的协议栈与 MTU。手动设置协议栈优先于 R2。回到概览，点电源并确认 Root 授权。
 5. 停止服务也需 Root。更新、卸载、清除数据或撤销 Root 前务必先停止。退出界面不会自动停止内核。若控制接口失联而仍有运行记录，可点停止以清理本应用的转发规则。
 
 ## 功能边界与隐私
@@ -49,10 +59,27 @@ python3 prepare.py
 python3 tests/check-apk.py app/build/outputs/apk/release/app-release.apk
 ```
 
+## 外观
+
+设置中可选南京蓝、梧桐绿、山茶红和鸢尾紫，也可在 Android 12 以上使用系统动态配色。主题支持浅色、深色和跟随系统。线路图为界面装饰，流量图仅展示控制接口采集的真实样本。
+
+## 本地签名备份
+
+发布证书的 SHA-256 为 `51baa892ae2c5ebf7b8bd847929e8ca889a31ad12369544be8524faba5aa0119`。证书指纹可以公开，密钥库和密码必须保密。GitHub Actions Secrets 不提供读回功能，不适合作为唯一备份。使用 Python 3、OpenSSH、JDK 和 [age](https://github.com/FiloSottile/age) 在可信机器上操作。仓库外的签名目录包含 iris.p12 和 iris.pw。先通过 ssh-keygen 核实对应私钥仍然可用。
+
+```bash
+ssh-keygen -lf ~/.ssh/id_ed25519.pub
+python3 signing.py backup /secure/signing ~/.ssh/id_ed25519.pub /secure/iris.age
+python3 signing.py restore /secure/recovered ~/.ssh/id_ed25519 /secure/iris.age
+```
+
+备份文件和恢复目录必须是新路径。比对两次输出的证书指纹，并用恢复后的文件试签，确认后把加密文件复制到独立的离线介质。私钥和加密文件分开存放。不要上传签名文件、SSH 私钥或密码。失去现有签名将无法对已安装版本直接升级。
+
 ## 维护入口
 
 - IrisActivity.kt 管理导航、生命周期和授权确认。新增一级页面时添加 Page 条目及对应页面分支。
-- Design.kt 统一配色、形状和常用组件。Chart.kt 共享流量和延迟图。各个 Screen.kt 独立负责页面与局部交互。
+- ControllerDiscovery.kt 负责选择控制接口，ModuleBridge.kt 负责受限的 Root 读取和设置更新，ModuleSettings.kt 与 CoreOptions.kt 分别管理模块和内置服务选项。
+- Palette.kt 定义主题色。Design.kt 统一配色、形状和常用组件。Chart.kt 共享流量和延迟图。各个 Screen.kt 独立负责页面与局部交互。
 - IrisState.kt 定义状态和指标。IrisViewModel.kt 管理协程与操作，独立发布实时流量和测速数据。SnapshotReader.kt 将本地数据和控制接口结果转换成 UI 快照。
 - RuntimeAssets.java 将独立程序从 assets 流式写入私有目录，校验 SHA-256 后原子替换。内容匹配时复用文件，停止服务时只需控制器。JNI 库由 Android 从 APK 直接加载。
 - Engine.java 负责存储、网络和固定 Root 命令。Profiles.java 校验与转换订阅。runtime/src/main.rs 管理进程生命周期，runtime/src/rules 负责转发。

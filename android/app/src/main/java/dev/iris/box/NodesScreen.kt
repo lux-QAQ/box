@@ -1,5 +1,6 @@
 package dev.iris.box
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -30,7 +31,7 @@ internal fun NodesScreen(s: IrisState, model: IrisViewModel, go: () -> Unit) {
                         Modifier.padding(24.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        Badge(R.drawable.iris_hub, true)
+                        FeatureMark(R.drawable.iris_hub)
                         Text(
                             if (s.external || s.pid) "控制接口未连接" else "选择出站节点",
                             style = fonts.headlineSmall,
@@ -40,7 +41,10 @@ internal fun NodesScreen(s: IrisState, model: IrisViewModel, go: () -> Unit) {
                             else "添加订阅后就能在这里搜索和切换节点。连接后可以单独测试节点延迟。",
                             color = colors.onSurfaceVariant,
                         )
-                        Button(onClick = if (s.external || s.pid) model::refresh else go) {
+                        Button(
+                            onClick = if (s.external || s.pid) model::refresh else go,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                        ) {
                             Text(if (s.external || s.pid) "刷新状态" else "添加订阅")
                         }
                     }
@@ -91,7 +95,13 @@ internal fun NodesScreen(s: IrisState, model: IrisViewModel, go: () -> Unit) {
             Surface(
                 onClick = { model.select(node) },
                 enabled = group.selectable && !s.busy,
-                color = if (selected) colors.primaryContainer else colors.surfaceContainerLowest,
+                color =
+                    animateColorAsState(
+                            if (selected) colors.primaryContainer
+                            else colors.surfaceContainerLowest,
+                            label = "choice",
+                        )
+                        .value,
                 contentColor = if (selected) colors.onPrimaryContainer else colors.onSurface,
                 shape = RoundedCornerShape(20.dp),
             ) {

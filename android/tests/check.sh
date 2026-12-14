@@ -13,6 +13,7 @@ for mode in tproxy tun; do
     mkdir -p "$home"
     mv "$IRIS_TEST_DIR/$mode.yaml" "$home/config.yaml"
     mihomo -t -d "$home" -f "$home/config.yaml"
+    mihomo -t -d "$home" -f "$IRIS_TEST_DIR/$mode-custom.yaml"
 done
 cd runtime
 cargo test --locked -- --include-ignored

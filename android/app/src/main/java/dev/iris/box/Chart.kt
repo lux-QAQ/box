@@ -41,7 +41,12 @@ internal fun Chart(series: List<List<Long>>, tints: List<Color>, capacity: Int, 
                     }
                 val line = Path()
                 points.forEachIndexed { i, pt ->
-                    if (i == 0) line.moveTo(pt.x, pt.y) else line.lineTo(pt.x, pt.y)
+                    if (i == 0) line.moveTo(pt.x, pt.y)
+                    else {
+                        val prev = points[i - 1]
+                        val middle = (prev.x + pt.x) * .5f
+                        line.cubicTo(middle, prev.y, middle, pt.y, pt.x, pt.y)
+                    }
                 }
                 val color = tints[index]
                 drawPath(line, color, style = Stroke(2.dp.toPx(), join = StrokeJoin.Round))

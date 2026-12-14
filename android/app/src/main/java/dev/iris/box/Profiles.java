@@ -143,9 +143,30 @@ final class Profiles {
     return o;
   }
 
+  static String choice(Map<String, ?> options, String key, String fallback, String... allowed) {
+    Object value = options.get("core." + key);
+    return value instanceof String && Arrays.asList(allowed).contains(value)
+        ? (String) value
+        : fallback;
+  }
+
   static String generate(
       Input in, String mode, String secret, boolean fast, boolean tcp, String selected) {
+    return generate(in, mode, secret, fast, tcp, selected, Collections.emptyMap());
+  }
+
+  static String generate(
+      Input in,
+      String mode,
+      String secret,
+      boolean fast,
+      boolean tcp,
+      String selected,
+      Map<String, ?> options) {
     boolean tun = mode.equals("tun");
+    String stack = choice(options, "stack", fast ? "mixed" : "gvisor", "mixed", "gvisor", "system");
+    int mtu = Integer.parseInt(choice(options, "mtu", "9000", "1280", "1400", "1500", "9000"));
+    String log = choice(options, "log", "warning", "error", "warning", "info", "silent");
     List<String> names = new ArrayList<>(in.names);
     if (names.remove(selected)) names.add(0, selected);
     List<Object> nodes = new ArrayList<>();
@@ -218,9 +239,11 @@ final class Profiles {
             "ipv6",
             !in.ipv4,
             "log-level",
-            "warning",
+            log,
             "tcp-concurrent",
-            true,
+            !"off".equals(options.get("core.concurrent")),
+            "unified-delay",
+            "on".equals(options.get("core.delay")),
             "find-process-mode",
             "strict",
             "profile",
@@ -232,9 +255,9 @@ final class Profiles {
                 "device",
                 "iris0",
                 "mtu",
-                9000,
+                mtu,
                 "stack",
-                fast ? "mixed" : "gvisor",
+                stack,
                 "auto-route",
                 true,
                 "auto-detect-interface",

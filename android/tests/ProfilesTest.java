@@ -39,6 +39,34 @@ public class ProfilesTest {
       String normal = Profiles.generate(in, mode, "fixture-only", false, false, "");
       if (!normal.contains("stack: gvisor") || normal.contains("DST-PORT,443"))
         throw new AssertionError();
+      String tuned =
+          Profiles.generate(
+              in,
+              mode,
+              "fixture-only",
+              true,
+              false,
+              "",
+              java.util.Map.of(
+                  "core.stack",
+                  "system",
+                  "core.mtu",
+                  "1400",
+                  "core.log",
+                  "info",
+                  "core.delay",
+                  "on",
+                  "core.concurrent",
+                  "off"));
+      for (String option :
+          new String[] {
+            "stack: system",
+            "mtu: 1400",
+            "log-level: info",
+            "unified-delay: true",
+            "tcp-concurrent: false"
+          }) if (!tuned.contains(option)) throw new AssertionError(option);
+      Files.writeString(Paths.get(args[1], mode + "-custom.yaml"), tuned);
       Files.write(Paths.get(args[1], mode + ".yaml"), text.getBytes(StandardCharsets.UTF_8));
     }
     for (String bad :

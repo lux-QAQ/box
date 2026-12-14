@@ -8,10 +8,30 @@ internal class SnapshotReader(private val engine: Engine) {
         get() = engine.prefs
 
     // Only snapshot data enters Compose. The JSON controller response never lives in UI state.
-    fun load(before: IrisState): IrisState {
+    private val discovery = ControllerDiscovery(engine)
+
+    fun beforeStart() = discovery.beforeStart()
+
+    class Snapshot(val state: IrisState, val endpoint: Engine.Endpoint)
+
+    fun load(before: IrisState): Snapshot {
         val p = engine.profile()
-        val external = prefs.getBoolean("explicit", false)
-        val live = if (p.pid || external) runCatching { engine.groups() }.getOrNull() else null
+        val target = discovery.resolve(p.pid)
+        val external = target.endpoint.external
+        var locked = target.locked
+        val live =
+            if (
+                (p.pid || external) &&
+                    !locked &&
+                    !(external &&
+                        target.module.running &&
+                        target.module.core != "mihomo" &&
+                        !prefs.getBoolean("explicit", false))
+            ) {
+                runCatching { engine.groups(target.endpoint) }
+                    .onFailure { locked = it is java.net.ProtocolException }
+                    .getOrNull()
+            } else null
         val source = live ?: if (p.initialized && !p.pid && !external) engine.offline(p) else null
         val groups =
             source?.keys.orEmpty().mapNotNull { key ->
@@ -39,25 +59,47 @@ internal class SnapshotReader(private val engine: Engine) {
             }
         val history =
             runCatching { JSONArray(prefs.getString("results", "[]")) }.getOrElse { JSONArray() }
-        return before.copy(
-            subscriptions = subscriptions,
-            selectedId = p.id,
-            groups = groups,
-            mode = p.mode,
-            online = live != null,
-            pid = p.pid,
-            fast = p.low,
-            tcp = p.tcp,
-            activeFast =
-                !external && (if (p.pid) prefs.getBoolean("applied.fast", p.low) else p.low),
-            activeTcp = !external && (if (p.pid) prefs.getBoolean("applied.tcp", p.tcp) else p.tcp),
-            delays = if (before.selectedId == p.id && live != null) before.delays else emptyMap(),
-            external = external,
-            port = prefs.getInt("port", 19090),
-            dynamic = prefs.getBoolean("dynamic", false),
-            history = List(history.length()) { history.optString(it) },
-            loading = false,
-            busy = false,
+        return Snapshot(
+            before.copy(
+                subscriptions = subscriptions,
+                selectedId = p.id,
+                groups = groups,
+                mode = p.mode,
+                online = live != null,
+                pid = p.pid && !external,
+                fast = p.low,
+                tcp = p.tcp,
+                activeFast =
+                    !external && (if (p.pid) prefs.getBoolean("applied.fast", p.low) else p.low),
+                activeTcp =
+                    !external && (if (p.pid) prefs.getBoolean("applied.tcp", p.tcp) else p.tcp),
+                delays =
+                    if (
+                        before.selectedId == p.id &&
+                            before.external == external &&
+                            before.port == target.endpoint.port &&
+                            live != null
+                    )
+                        before.delays
+                    else emptyMap(),
+                external = external,
+                port = target.endpoint.port,
+                authRequired = locked,
+                explicit = prefs.getBoolean("explicit", false),
+                module = target.module,
+                overrides =
+                    CoreChoice.entries.associateWith { option ->
+                        prefs.getString("core." + option.key, null)?.takeIf { it in option.values }
+                            ?: option.values.first()
+                    },
+                integrate = prefs.getBoolean("integrate", false),
+                palette = prefs.getInt("palette", 0),
+                dynamic = prefs.getBoolean("dynamic", false),
+                history = List(history.length()) { history.optString(it) },
+                loading = false,
+                busy = false,
+            ),
+            target.endpoint,
         )
     }
 }

@@ -6,12 +6,15 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.*
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.graphics.*
@@ -40,7 +43,7 @@ class IrisActivity : ComponentActivity() {
                 val style = if (dark) SystemBarStyle.dark(0) else SystemBarStyle.light(0, 0)
                 enableEdgeToEdge(style, style)
             }
-            IrisTheme(dark, state.dynamic) { IrisApp(state, model, dark) }
+            IrisTheme(dark, state.dynamic, state.palette) { IrisApp(state, model, dark) }
         }
     }
 }
@@ -71,7 +74,7 @@ internal fun IrisApp(state: IrisState, model: IrisViewModel, dark: Boolean) {
             }
         }
     }
-    LaunchedEffect(lifecycle, page, state.online, state.pid, state.external) {
+    LaunchedEffect(lifecycle, page, state.online, state.pid, state.external, state.port) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             if (page == Page.Home && state.online) {
                 while (true) {
@@ -79,10 +82,10 @@ internal fun IrisApp(state: IrisState, model: IrisViewModel, dark: Boolean) {
                     delay(3000)
                     model.refresh()
                 }
-            } else if (!state.online && (state.pid || state.external)) {
+            } else {
                 while (true) {
-                    delay(12000)
-                    model.refresh()
+                    delay(8000)
+                    model.recheck()
                 }
             }
         }
@@ -92,6 +95,7 @@ internal fun IrisApp(state: IrisState, model: IrisViewModel, dark: Boolean) {
         page = target
     }
     BackHandler(page != Page.Home) { navigate(Page.Home) }
+    val pages = rememberSaveableStateHolder()
     Scaffold(
         containerColor = colors.background,
         snackbarHost = { SnackbarHost(snack) },
@@ -103,9 +107,10 @@ internal fun IrisApp(state: IrisState, model: IrisViewModel, dark: Boolean) {
                         horizontalArrangement = Arrangement.spacedBy(11.dp),
                     ) {
                         if (page == Page.Home)
-                            Glyph(R.drawable.iris_brand, tint = Color.Unspecified, size = 33.dp)
+                            Glyph(R.drawable.iris_brand, tint = Color.Unspecified, size = 42.dp)
                         Text(
                             if (page == Page.Home) "Box Iris" else page.title,
+                            color = colors.onPrimaryContainer,
                             fontSize = 25.sp,
                             letterSpacing = (-0.8).sp,
                             fontWeight = FontWeight.Bold,
@@ -115,7 +120,9 @@ internal fun IrisApp(state: IrisState, model: IrisViewModel, dark: Boolean) {
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.background),
                 actions = {
                     if (page == Page.Home)
-                        IconButton(onClick = { model.theme(if (dark) 1 else 2, state.dynamic) }) {
+                        FilledTonalIconButton(
+                            onClick = { model.theme(if (dark) 1 else 2, state.dynamic) }
+                        ) {
                             Glyph(
                                 if (dark) R.drawable.iris_light_mode else R.drawable.iris_dark_mode,
                                 "切换主题",
@@ -135,7 +142,15 @@ internal fun IrisApp(state: IrisState, model: IrisViewModel, dark: Boolean) {
                     NavigationBarItem(
                         selected = page == target,
                         onClick = { navigate(target) },
-                        icon = { Glyph(target.icon) },
+                        icon = {
+                            val size by
+                                animateDpAsState(
+                                    if (page == target) 25.dp else 22.dp,
+                                    spring(dampingRatio = .64f),
+                                    label = "nav",
+                                )
+                            Glyph(target.icon, size = size)
+                        },
                         label = { Text(target.title, fontSize = 12.sp) },
                         colors =
                             NavigationBarItemDefaults.colors(
@@ -153,23 +168,42 @@ internal fun IrisApp(state: IrisState, model: IrisViewModel, dark: Boolean) {
             contentAlignment = Alignment.TopCenter,
         ) {
             Box(Modifier.widthIn(max = 680.dp).fillMaxSize()) {
-                when (page) {
-                    Page.Home ->
-                        HomeScreen(state, model.traffic, ::navigate) {
-                            when {
-                                state.external -> navigate(Page.Settings)
-                                state.pid -> command = "stop"
-                                state.current == null -> navigate(Page.Feeds)
-                                else -> command = "start"
-                            }
+                AnimatedContent(
+                    page,
+                    transitionSpec = {
+                        val direction = if (targetState.ordinal > initialState.ordinal) 1 else -1
+                        (fadeIn(tween(210, 55)) +
+                                slideInHorizontally(tween(320, easing = FastOutSlowInEasing)) {
+                                    direction * it / 10
+                                })
+                            .togetherWith(
+                                fadeOut(tween(105)) +
+                                    slideOutHorizontally(tween(170)) { -direction * it / 15 }
+                            )
+                    },
+                    label = "page",
+                ) { screen ->
+                    pages.SaveableStateProvider(screen.name) {
+                        when (screen) {
+                            Page.Home ->
+                                HomeScreen(state, model.traffic, ::navigate) {
+                                    when {
+                                        state.external -> navigate(Page.Settings)
+                                        state.pid -> command = "stop"
+                                        state.module.running -> navigate(Page.Settings)
+                                        state.current == null -> navigate(Page.Feeds)
+                                        else -> command = "start"
+                                    }
+                                }
+                            Page.Nodes ->
+                                NodesScreen(state, model) {
+                                    navigate(if (state.current == null) Page.Feeds else Page.Home)
+                                }
+                            Page.Feeds -> SubscriptionsScreen(state, model) { navigate(Page.Nodes) }
+                            Page.Speed -> SpeedScreen(state, model) { navigate(Page.Home) }
+                            Page.Settings -> SettingsScreen(state, model) { command = it }
                         }
-                    Page.Nodes ->
-                        NodesScreen(state, model) {
-                            navigate(if (state.current == null) Page.Feeds else Page.Home)
-                        }
-                    Page.Feeds -> SubscriptionsScreen(state, model) { navigate(Page.Nodes) }
-                    Page.Speed -> SpeedScreen(state, model) { navigate(Page.Home) }
-                    Page.Settings -> SettingsScreen(state, model) { command = it }
+                    }
                 }
                 if (state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             }
@@ -186,7 +220,7 @@ internal fun IrisApp(state: IrisState, model: IrisViewModel, dark: Boolean) {
         Confirm(
             "${label}代理",
             if (action == "stop") "停止本应用的内核并移除转发规则。"
-            else "需要 Root 授权。除局域网外的流量将通过所选节点转发。请先停止其他代理，升级或卸载前请停止服务。",
+            else "需要 Root 授权，启动前会检查 Box 模块是否已运行。除局域网外的流量将经所选节点转发。升级或卸载前请先停止服务。",
             label,
             { command = "" },
         ) {

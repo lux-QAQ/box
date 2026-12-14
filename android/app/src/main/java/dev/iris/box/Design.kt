@@ -1,6 +1,8 @@
 package dev.iris.box
 
 import android.os.Build
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -16,69 +18,53 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 
-private val day =
-    lightColorScheme(
-        primary = Color(0xff006D5B),
-        onPrimary = Color.White,
-        primaryContainer = Color(0xffCCF3E4),
-        onPrimaryContainer = Color(0xff07463B),
-        secondary = Color(0xff3F6962),
-        secondaryContainer = Color(0xffD9F1E8),
-        onSecondaryContainer = Color(0xff115346),
-        onSecondary = Color.White,
-        background = Color(0xffF3F6F4),
-        surface = Color(0xffFCFEFC),
-        onBackground = Color(0xff142622),
-        onSurface = Color(0xff142622),
-        onSurfaceVariant = Color(0xff586D67),
-        outline = Color(0xff789089),
-        outlineVariant = Color(0xffDFE9E4),
-        surfaceContainerLowest = Color.White,
-        surfaceContainer = Color(0xffEDF3EF),
-        surfaceContainerHigh = Color(0xffE4EEE9),
-        surfaceContainerHighest = Color(0xffDEE9E4),
-        surfaceVariant = Color(0xffEDF4F0),
-        surfaceTint = Color(0xff006D5B),
-        inverseSurface = Color(0xff193431),
-    )
-private val night =
-    darkColorScheme(
-        primary = Color(0xff8CE1C6),
-        onPrimary = Color(0xff00382E),
-        primaryContainer = Color(0xff164E43),
-        onPrimaryContainer = Color(0xffA6F3D8),
-        secondary = Color(0xffB0CDC3),
-        secondaryContainer = Color(0xff26483F),
-        onSecondaryContainer = Color(0xffB7F6DD),
-        background = Color(0xff0D1514),
-        surface = Color(0xff131F1D),
-        onBackground = Color(0xffE3EFEA),
-        onSurface = Color(0xffE3EFEA),
-        onSurfaceVariant = Color(0xffADBFBA),
-        outline = Color(0xff75958C),
-        outlineVariant = Color(0xff2E403B),
-        surfaceContainerLowest = Color(0xff182522),
-        surfaceContainer = Color(0xff20302C),
-        surfaceContainerHigh = Color(0xff243B35),
-        surfaceContainerHighest = Color(0xff304840),
-        surfaceVariant = Color(0xff263832),
-        surfaceTint = Color(0xff8CE1C6),
-    )
 internal val colors
     @Composable get() = MaterialTheme.colorScheme
 internal val fonts
     @Composable get() = MaterialTheme.typography
-internal val panelShape = RoundedCornerShape(26.dp)
+internal val panelShape = RoundedCornerShape(28.dp)
 internal val pagePadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 24.dp)
 
 @Composable
-internal fun IrisTheme(dark: Boolean, dynamic: Boolean = false, content: @Composable () -> Unit) {
-    val palette =
+internal fun IrisTheme(
+    dark: Boolean,
+    dynamic: Boolean = false,
+    palette: Int = 0,
+    content: @Composable () -> Unit,
+) {
+    val scheme =
         if (dynamic && Build.VERSION.SDK_INT >= 31) {
             if (dark) dynamicDarkColorScheme(LocalContext.current)
             else dynamicLightColorScheme(LocalContext.current)
-        } else if (dark) night else day
-    MaterialTheme(colorScheme = palette, content = content)
+        } else remember(dark, palette) { tones(palette, dark) }
+    @Composable
+    fun blend(color: Color) = animateColorAsState(color, tween(280), label = "theme").value
+    val animated =
+        scheme.copy(
+            primary = blend(scheme.primary),
+            onPrimary = blend(scheme.onPrimary),
+            primaryContainer = blend(scheme.primaryContainer),
+            onPrimaryContainer = blend(scheme.onPrimaryContainer),
+            background = blend(scheme.background),
+            onBackground = blend(scheme.onBackground),
+            surface = blend(scheme.surface),
+            onSurface = blend(scheme.onSurface),
+            onSurfaceVariant = blend(scheme.onSurfaceVariant),
+            surfaceContainerLowest = blend(scheme.surfaceContainerLowest),
+            surfaceContainer = blend(scheme.surfaceContainer),
+            surfaceContainerLow = blend(scheme.surfaceContainerLow),
+            tertiaryContainer = blend(scheme.tertiaryContainer),
+        )
+    MaterialTheme(
+        colorScheme = animated,
+        shapes =
+            Shapes(
+                medium = RoundedCornerShape(20.dp),
+                large = panelShape,
+                extraLarge = RoundedCornerShape(32.dp),
+            ),
+        content = content,
+    )
 }
 
 @Composable
@@ -104,9 +90,32 @@ internal fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnSco
 }
 
 @Composable
+internal fun FeatureMark(icon: Int) {
+    Box(
+        Modifier.fillMaxWidth()
+            .height(98.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(
+                Brush.horizontalGradient(listOf(colors.primaryContainer, colors.tertiaryContainer))
+            )
+    ) {
+        RouteArt(Modifier.matchParentSize(), .6f)
+        Box(
+            Modifier.align(Alignment.CenterStart)
+                .padding(start = 20.dp)
+                .size(58.dp)
+                .background(colors.surface, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Glyph(icon, tint = colors.primary, size = 30.dp)
+        }
+    }
+}
+
+@Composable
 internal fun Badge(icon: Int, prominent: Boolean = false) {
     Box(
-        Modifier.size(44.dp)
+        Modifier.size(40.dp)
             .background(
                 if (prominent) colors.primaryContainer else colors.surfaceContainer,
                 CircleShape,
@@ -127,7 +136,7 @@ internal fun OptionRow(
 ) {
     val action = if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
     Row(
-        action.fillMaxWidth().heightIn(min = 74.dp).padding(horizontal = 16.dp, vertical = 13.dp),
+        action.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 11.dp),
         horizontalArrangement = Arrangement.spacedBy(13.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -135,7 +144,7 @@ internal fun OptionRow(
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(
                 label,
-                style = fonts.titleMedium,
+                style = fonts.bodyLarge,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -154,7 +163,8 @@ internal fun Section(text: String) {
     Text(
         text,
         Modifier.padding(start = 6.dp, top = 6.dp),
-        style = fonts.labelLarge,
+        fontWeight = FontWeight.Bold,
+        style = fonts.titleSmall,
         color = colors.primary,
     )
 }

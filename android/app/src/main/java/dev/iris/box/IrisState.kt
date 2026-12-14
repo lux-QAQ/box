@@ -61,6 +61,12 @@ internal data class IrisState(
     val pid: Boolean = false,
     val busy: Boolean = false,
     val loading: Boolean = true,
+    val overrides: Map<CoreChoice, String> = emptyMap(),
+    val module: ModuleStatus = ModuleStatus(),
+    val integrate: Boolean = false,
+    val explicit: Boolean = false,
+    val authRequired: Boolean = false,
+    val palette: Int = 0,
     val external: Boolean = false,
     val port: Int = 19090,
     val delays: Map<String, Int> = emptyMap(),
@@ -72,8 +78,44 @@ internal data class IrisState(
     val group
         get() = groups.find { it.name == groupName } ?: groups.firstOrNull()
 
+    val managedModule
+        get() = external && module.running && (!explicit || port == module.port)
+
     val modeLabel
-        get() = if (external) "本机接口" else if (mode == "tun") "TUN" else "TProxy"
+        get() =
+            when {
+                managedModule ->
+                    (module.applied[ModuleOption.Mode]
+                            ?: module.settings[ModuleOption.Mode]
+                            ?: "模块")
+                        .uppercase()
+                external -> "本机接口"
+                mode == "tun" -> "TUN"
+                else -> "TProxy"
+            }
+
+    val owner
+        get() =
+            when {
+                managedModule -> "Box 模块"
+                external -> if (explicit) "外部接口" else "本机 Mihomo"
+                else -> "Box Iris"
+            }
+
+    val running
+        get() = online || managedModule || authRequired
+
+    val status
+        get() =
+            when {
+                busy -> "处理中"
+                loading -> "检测中"
+                online -> "已连接"
+                managedModule -> "运行中"
+                authRequired -> "待授权"
+                pid -> "待确认"
+                else -> "未连接"
+            }
 
     val locked
         get() = busy || pid || loading

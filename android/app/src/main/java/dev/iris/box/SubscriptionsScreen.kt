@@ -28,10 +28,11 @@ internal fun SubscriptionsScreen(s: IrisState, model: IrisViewModel, nodes: () -
             uri?.let(model::importFile)
         }
     LazyColumn(contentPadding = pagePadding, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        if (s.external) item { Hint("正在管理外部服务。这里的订阅仅供 Box Iris 内置服务使用，不会改写模块的节点。") }
         item {
             Panel {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Badge(R.drawable.iris_layers, true)
+                    FeatureMark(R.drawable.iris_layers)
                     Text("导入订阅", style = fonts.titleLarge, fontWeight = FontWeight.SemiBold)
                     Text(
                         "支持含 proxies 节点列表的 Clash Meta YAML，最大 8 MB。",
@@ -82,7 +83,7 @@ internal fun SubscriptionsScreen(s: IrisState, model: IrisViewModel, nodes: () -
                 }
             }
         }
-        if (s.current != null)
+        if (s.current != null && !s.external)
             item { OutlinedButton(nodes, Modifier.fillMaxWidth()) { Text("查看节点") } }
         item { Hint("仅保留节点和相关 DNS 别名。局域网直连，其余流量经所选节点转发。原订阅及链接保存在应用私有目录。") }
     }
